@@ -92,7 +92,7 @@ export function KV({ rows }: { rows: [string, ComponentChildren][] }) {
 }
 
 interface InputProps {
-  type?: 'text' | 'date' | 'url';
+  type?: 'text' | 'date' | 'url' | 'search';
   inputMode?: 'numeric' | 'url';
   max?: string;
   maxLength?: number;

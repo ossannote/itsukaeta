@@ -114,7 +114,7 @@ test('読み込み、書き出し、置き換えで内容が一致する', async
   await load(page, serialize(sample()));
   await expect(page.getByRole('row', { name: /記録/ })).toContainText('5件');
   await page.getByRole('button', { name: '追加する' }).click();
-  await expect(page.getByText('買ったもの3件、くり返すこと4件、記録5件を追加しました。')).toBeVisible();
+  await expect(page.getByText('買ったもの3件、くり返すこと4件、記録5件、写真0件を追加しました。')).toBeVisible();
 
   await nav(page, '設定');
   await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
@@ -131,6 +131,103 @@ test('読み込み、書き出し、置き換えで内容が一致する', async
   await page.getByRole('button', { name: '置き換える' }).click();
   await page.getByRole('dialog').getByRole('button', { name: '置き換える' }).click();
   await expect(page.getByText('に置き換えました。')).toBeVisible();
+});
+
+/** 架空のレシートを、iPhone の写真と同じ大きさで作る */
+async function receipt(page: Page): Promise<Buffer> {
+  const url = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 3024;
+    c.height = 4032;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#8a8f8c';
+    g.fillRect(0, 0, 3024, 4032);
+    g.fillStyle = '#f7f7f4';
+    g.fillRect(500, 200, 2000, 3600);
+    g.fillStyle = '#333';
+    g.font = '52px sans-serif';
+    for (let i = 0; i < 40; i++) g.fillText(`見本電機 AP-20X 数量${i} ¥${12000 + i}（税込）保証1年`, 620, 330 + i * 86);
+    return c.toDataURL('image/jpeg', 0.92);
+  });
+  return Buffer.from(url.split(',')[1]!, 'base64');
+}
+
+test('写真を追加し、写真込みで書き出して読み込む', async ({ page }) => {
+  await load(page, serialize(sample()));
+  await page.getByRole('button', { name: '追加する' }).click();
+  await nav(page, '買ったもの');
+  await page.getByLabel(/さがす/).fill('ap20');
+  await expect(page.getByText('1件見つかりました。')).toBeVisible();
+  await row(page, '空気清浄機').getByRole('link').click();
+  await page.getByRole('button', { name: '写真を追加' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('radio', { name: '保証書' }).check();
+  await page.getByRole('button', { name: '写真を選ぶ' }).click();
+  const buffer = await receipt(page);
+  await (await chooser).setFiles([
+    { name: 'a.jpg', mimeType: 'image/jpeg', buffer },
+    { name: 'b.jpg', mimeType: 'image/jpeg', buffer },
+  ]);
+  await expect(page.getByText('写真を2枚保存しました。')).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('link', { name: '保証書' }).first().click();
+  const img = page.getByRole('img', { name: '保証書の写真' });
+  await expect.poll(() => img.evaluate((e: HTMLImageElement) => [e.naturalWidth, e.naturalHeight])).toEqual([1800, 2400]);
+  await page.getByRole('radio', { name: 'レシート' }).check();
+  await expect(page.getByRole('heading', { name: 'レシート' })).toBeVisible();
+  await page.getByRole('button', { name: '拡大' }).click();
+  await expect(page.getByRole('button', { name: '全体を表示' })).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('link', { name: '保証書' }).click();
+  await page.getByRole('button', { name: '削除' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '削除する' }).click();
+  await expect(page.getByText('1枚', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(page.getByLabel(/さがす/)).toHaveValue('ap20');
+
+  await nav(page, '設定');
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: '書き出す' }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('itsukaeta-2026-12-28.zip');
+  await page.getByLabel('読み込むファイル').setInputFiles(await saved.path());
+  await expect(page.getByRole('row', { name: /写真/ })).toContainText('1件');
+  await page.getByRole('radio', { name: /^置き換え/ }).check();
+  await page.getByRole('button', { name: '置き換える' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '置き換える' }).click();
+  await expect(page.getByText('写真1件に置き換えました。')).toBeVisible();
+});
+
+test('共有画面を開けなかったら、もう一度押してもらう', async ({ page }) => {
+  await load(page, serialize(sample()));
+  await page.getByRole('button', { name: '追加する' }).click();
+  await nav(page, '設定');
+  await page.evaluate(() => {
+    let n = 0;
+    const share = async () => {
+      if (!n++) throw new DOMException('', 'NotAllowedError');
+    };
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
+    Object.defineProperty(navigator, 'share', { value: share });
+  });
+  await page.getByRole('button', { name: '書き出す' }).click();
+  await expect(page.getByText('まだ書き出していません')).toBeVisible();
+  await page.getByRole('button', { name: '保存先を選ぶ' }).click();
+  await expect(page.getByText('（2026年12月28日）')).toBeVisible();
+});
+
+test('履歴の日付を直し、消す', async ({ page }) => {
+  await load(page, serialize(sample()));
+  await page.getByRole('button', { name: '追加する' }).click();
+  await row(page, '作業t1').getByRole('link').click();
+  await expect(page.getByText('17日（記録2件から）')).toBeVisible();
+  await page.getByRole('button', { name: '2026年11月24日の記録を直す' }).click();
+  await page.getByRole('dialog').getByLabel('日付').fill('2026-12-01');
+  await page.getByRole('button', { name: '直す', exact: true }).click();
+  await expect(page.getByText('10日（記録2件から）')).toBeVisible();
+  await page.getByRole('button', { name: '2026年12月1日の記録を直す' }).click();
+  await page.getByRole('button', { name: 'この記録を消す' }).click();
+  await expect(page.getByText('記録が2件になると出ます')).toBeVisible();
 });
 
 test('オフラインで開け、他アプリのキャッシュを消さない', async ({ page, context, browserName }) => {

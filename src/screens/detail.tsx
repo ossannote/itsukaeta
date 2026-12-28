@@ -1,9 +1,11 @@
 import type { ComponentChildren } from 'preact';
+import { useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { daysBetween, formatLong } from '../lib/date';
-import { cycleText, logsOf, nextDue, remaining, remainingText, warrantyUntil } from '../lib/model';
+import { averageInterval, cycleText, logsOf, nextDue, remaining, remainingText, warrantyUntil } from '../lib/model';
 import { go, replace } from '../lib/router';
 import { DueCell, KV, Row, Section, TopBar } from '../ui';
+import { PhotoSection } from './photos';
 import { DoneButton } from './soon';
 
 export function Missing() {
@@ -61,11 +63,14 @@ export function PurchaseDetail({ id }: { id: string }) {
         </button>
       </TopBar>
       <KV rows={rows} />
+      <PhotoSection purchaseId={id} />
       <Section title="この家電の作業" count={`${tasks.length}件`}>
         {tasks.length > 0 && (
           <ul class="rows">
             {tasks.map((t) => {
-              const lastOn = logsOf(data.logs, t.id)[0]?.doneOn ?? data.now;
+              const logs = logsOf(data.logs, t.id);
+              const average = averageInterval(logs);
+              const lastOn = logs[0]?.doneOn ?? data.now;
               const due = nextDue(lastOn, t.cycle);
               const n = daysBetween(lastOn, data.now);
               return (
@@ -74,7 +79,12 @@ export function PurchaseDetail({ id }: { id: string }) {
                   href={`task/${t.id}`}
                   cell={<DueCell r={due ? remaining(due, data.now) : n > 0 ? { lead: '前回から', main: `${n}日`, tail: '' } : { lead: '前回', main: '今日', tail: '' }} />}
                   title={t.name}
-                  sub={cycleText(t.cycle)}
+                  sub={
+                    <>
+                      <span class="line">{cycleText(t.cycle)}</span>
+                      {average !== null && <span class="line">実際は平均{average}日</span>}
+                    </>
+                  }
                 >
                   <DoneButton task={t} lastOn={lastOn} />
                 </Row>
@@ -90,11 +100,17 @@ export function PurchaseDetail({ id }: { id: string }) {
   );
 }
 
+const HISTORY_SHOWN = 20;
+
 export function TaskDetail({ id }: { id: string }) {
-  const { data, doneToday, doneOn } = useApp();
+  const { data, doneToday, doneOn, editLog } = useApp();
+  const [all, setAll] = useState(false);
   const t = data.tasks.find((x) => x.id === id);
   if (!t) return <Missing />;
-  const lastOn = logsOf(data.logs, id)[0]?.doneOn ?? data.now;
+  const logs = logsOf(data.logs, id);
+  const average = averageInterval(logs);
+  const shown = all ? logs : logs.slice(0, HISTORY_SHOWN);
+  const lastOn = logs[0]?.doneOn ?? data.now;
   const due = nextDue(lastOn, t.cycle);
   const r = due && remaining(due, data.now);
   const thing = data.purchases.find((p) => p.id === t.purchaseId);
@@ -119,6 +135,16 @@ export function TaskDetail({ id }: { id: string }) {
     </>,
   ]);
   rows.push(['周期', cycleText(t.cycle)]);
+  rows.push([
+    '平均間隔',
+    average === null ? (
+      '記録が2件になると出ます'
+    ) : (
+      <>
+        <strong>{average}日</strong>（記録{logs.length}件から）
+      </>
+    ),
+  ]);
   if (thing) {
     rows.push([
       '対象',
@@ -139,6 +165,29 @@ export function TaskDetail({ id }: { id: string }) {
           </button>
         </TopBar>
         <KV rows={rows} />
+        <Section title="履歴" count={`${logs.length}件`}>
+          <ul class="rows history">
+            {shown.map((l, i) => {
+              const before = logs[i + 1];
+              return (
+                <li key={l.id}>
+                  <span>
+                    {l.doneOn.replaceAll('-', '/')}
+                    <small>{before ? `${daysBetween(before.doneOn, l.doneOn)}日ぶり` : '最初の記録'}</small>
+                  </span>
+                  <button type="button" aria-label={`${formatLong(l.doneOn)}の記録を直す`} onClick={() => editLog(t, l)}>
+                    直す
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {logs.length > shown.length && (
+            <button class="btn wide gap" type="button" onClick={() => setAll(true)}>
+              残り{logs.length - shown.length}件も表示
+            </button>
+          )}
+        </Section>
       </main>
       <div class="bottom pair">
         <button class="btn" type="button" onClick={() => doneOn(t)}>

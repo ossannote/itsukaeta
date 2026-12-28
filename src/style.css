@@ -637,3 +637,105 @@ dialog h2 {
 .preview-mark ~ .page {
   padding-top: 10px;
 }
+
+/* 写真 */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.thumb {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sub);
+  border-radius: 2px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: center;
+  text-decoration: none;
+}
+.thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+.thumb span {
+  padding: 6px 4px;
+}
+.thumb.add {
+  min-height: 134px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--act);
+  color: var(--act);
+  cursor: pointer;
+}
+.viewer {
+  height: calc(100dvh - 260px);
+  min-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--frame);
+  background: var(--paper);
+  -webkit-overflow-scrolling: touch;
+}
+.viewer button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.viewer button:focus-visible {
+  outline-offset: -3px;
+}
+.viewer img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+.viewer.zoom button {
+  display: block;
+  width: max-content;
+  height: auto;
+  cursor: zoom-out;
+}
+.viewer.zoom img {
+  max-width: none;
+  max-height: none;
+  width: max(300vw, 1000px);
+}
+
+/* 履歴 */
+.history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 50px;
+  padding-left: 12px;
+}
+.history li + li {
+  border-top: 1px solid var(--line);
+}
+.history small {
+  margin-left: 10px;
+  color: var(--sub);
+}
+.history button {
+  min-width: 60px;
+  min-height: 48px;
+  border: 0;
+  background: none;
+  color: var(--act);
+  text-decoration: underline;
+  cursor: pointer;
+}

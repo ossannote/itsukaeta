@@ -3,6 +3,9 @@ import { loadAll, openStore, type DB } from './db';
 import { UserError } from './errors';
 import type { Data } from './model';
 
+/** 同じドメインの他アプリと混ざらないよう、名前は必ず itsukaeta で始める */
+const DB_NAME = __PREVIEW__ ? 'itsukaeta-preview' : 'itsukaeta';
+
 export interface Snapshot extends Data {
   lastBackupOn: Day | null;
   now: Day;
@@ -17,7 +20,7 @@ export class Store {
   }
 
   static async open(onStale: () => void): Promise<Store> {
-    const db = await openStore(undefined, onStale);
+    const db = await openStore(DB_NAME, onStale);
     return new Store(db, { ...(await loadAll(db)), now: today() });
   }
 

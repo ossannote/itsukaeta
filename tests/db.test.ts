@@ -1,9 +1,10 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { additions, FORMAT, parse, restore, serialize } from '../src/lib/backup';
-import { createTask, deleteLog, deletePurchase, deleteTask, loadAll, openStore, putLog, savePurchase, setLastBackup, updateTask, type DB } from '../src/lib/db';
+import { openDB } from 'idb';
+import { additions, exportFile, FORMAT, parse, parseFile, restore, serialize } from '../src/lib/backup';
+import { addPhoto, createTask, deleteLog, deletePhoto, deletePurchase, deleteTask, loadAll, loadImage, openStore, putLog, savePurchase, setLastBackup, setPhotoKind, updateTask, type DB } from '../src/lib/db';
 import type { Data } from '../src/lib/model';
-import { log, purchase, sample, task } from './fixtures';
+import { jpeg, log, photo, purchase, sample, task } from './fixtures';
 
 let db: DB;
 let n = 0;
@@ -15,6 +16,7 @@ const sorted = (d: Data) => ({
   purchases: [...d.purchases].sort((a, b) => a.id.localeCompare(b.id)),
   tasks: [...d.tasks].sort((a, b) => a.id.localeCompare(b.id)),
   logs: [...d.logs].sort((a, b) => a.id.localeCompare(b.id)),
+  photos: [...d.photos].sort((a, b) => a.id.localeCompare(b.id)),
 });
 const stored = async (target = db) => sorted(await loadAll(target));
 const file = (data: Data) => parse(serialize(data, new Date('2026-12-28T00:00:00Z')));
@@ -75,7 +77,7 @@ describe('書き出しと読み込み', () => {
     expect(await stored(other)).toEqual(await stored());
   });
   it('空のデータも往復できる', () => {
-    const empty = { purchases: [], tasks: [], logs: [] };
+    const empty = { purchases: [], tasks: [], logs: [], photos: [] };
     expect(file(empty).data).toEqual(empty);
   });
   it('置き換えは元のデータを残さず、最終バックアップ日をファイルにそろえる', async () => {
@@ -98,7 +100,7 @@ describe('書き出しと読み込み', () => {
   it('同じファイルを2回追加しても増えない', async () => {
     await restore(db, file(sample()), 'add');
     const before = await stored();
-    expect(additions(before, sample())).toEqual({ purchases: [], tasks: [], logs: [] });
+    expect(additions(before, sample())).toEqual({ purchases: [], tasks: [], logs: [], photos: [] });
     await restore(db, file(sample()), 'add');
     expect(await stored()).toEqual(before);
   });
@@ -111,6 +113,117 @@ describe('書き出しと読み込み', () => {
     backup.data.logs.push({ ...backup.data.logs[0]!, id: 'dup' });
     await expect(restore(db, backup, mode)).rejects.toThrow();
     expect(await loadAll(db)).toEqual(before);
+  });
+});
+
+/** 写真2枚つきの端末を用意する */
+async function withPhotos() {
+  await restore(db, file(sample()), 'replace');
+  await addPhoto(db, photo('ph1', 'p1'), jpeg(5000, 1));
+  await addPhoto(db, photo('ph2', 'p2', { kind: 'warranty', bytes: 70000, createdAt: 2, thumb: jpeg(300, 9) }), jpeg(70000, 2));
+}
+const exported = async (from = db) => new Uint8Array(await (await exportFile(from)).arrayBuffer());
+
+describe('写真', () => {
+  it('種類を変える、消す', async () => {
+    await withPhotos();
+    await setPhotoKind(db, 'ph1', 'other');
+    expect((await stored()).photos[0]).toEqual(photo('ph1', 'p1', { kind: 'other' }));
+    await deletePhoto(db, 'ph1');
+    expect((await stored()).photos.map((p) => p.id)).toEqual(['ph2']);
+    expect(await loadImage(db, 'ph1')).toBeUndefined();
+  });
+  it('家電を消すと、その写真だけが本体ごと消える', async () => {
+    await withPhotos();
+    await deletePurchase(db, 'p1');
+    expect((await stored()).photos.map((p) => p.id)).toEqual(['ph2']);
+    expect(await db.getAllKeys('images')).toEqual(['ph2']);
+  });
+  it('消された家電には足せない', async () => {
+    await expect(addPhoto(db, photo('x', 'nobody'), jpeg(10, 1))).rejects.toThrow('削除されています');
+    expect(await db.count('images')).toBe(0);
+  });
+  it('写真込みで書き出し、別の場所に読み込むと、画像の中身まで一致する', async () => {
+    await withPhotos();
+    const f = await exportFile(db, new Date('2026-12-27T15:00:00Z'));
+    expect(f.name).toBe('itsukaeta-2026-12-28.zip');
+    const other = await openStore(`itsukaeta-other-${n}`);
+    await restore(other, parseFile(new Uint8Array(await f.arrayBuffer())), 'replace');
+    expect(await stored(other)).toEqual(await stored());
+    expect(await loadImage(other, 'ph1')).toEqual(jpeg(5000, 1));
+    expect(await loadImage(other, 'ph2')).toEqual(jpeg(70000, 2));
+  });
+  it('写真がなければ JSON で書き出し、同じ入口で読める', async () => {
+    await restore(db, file(sample()), 'replace');
+    expect((await exportFile(db)).name).toMatch(/\.json$/);
+    expect(parseFile(await exported()).data).toEqual(sample());
+  });
+  it('追加では、端末にある写真を残して飛ばす', async () => {
+    await withPhotos();
+    const bytes = await exported();
+    await deletePhoto(db, 'ph2');
+    await setPhotoKind(db, 'ph1', 'other');
+    const added = await restore(db, parseFile(bytes), 'add');
+    expect(added.photos.map((p) => p.id)).toEqual(['ph2']);
+    expect((await stored()).photos.map((p) => p.kind)).toEqual(['other', 'warranty']);
+  });
+  it.each(['add', 'replace'] as const)('%s で写真の書き込みに失敗したら、何も変わらない', async (mode) => {
+    await withPhotos();
+    const backup = parseFile(await exported());
+    await deletePhoto(db, 'ph2');
+    const before = await stored();
+    backup.data.photos.push(photo('ph2', 'p1'));
+    await expect(restore(db, backup, mode)).rejects.toThrow();
+    expect(await stored()).toEqual(before);
+    expect(await loadImage(db, 'ph1')).toEqual(jpeg(5000, 1));
+  });
+  it('途中で切れたZIP、画像の足りないファイルを断る', async () => {
+    await withPhotos();
+    const bytes = await exported();
+    expect(() => parseFile(bytes.slice(0, bytes.length - 100))).toThrow('壊れています');
+    const json = serialize(await loadAll(db));
+    expect(() => parse(json)).toThrow('写真 1枚目の画像');
+  });
+});
+
+describe('記録の削除', () => {
+  it('最後の1件は消せない', async () => {
+    await createTask(db, task('t'), log('a', 't', '2026-12-01'));
+    await expect(deleteLog(db, 'a')).rejects.toThrow('1件だけ');
+    await putLog(db, log('b', 't', '2026-12-02'));
+    await deleteLog(db, 'a');
+    expect((await stored()).logs.map((l) => l.id)).toEqual(['b']);
+  });
+});
+
+describe('第1版からの移行', () => {
+  it('第1版のデータベースを開くと、内容を保ったまま写真の置き場が増える', async () => {
+    const name = `itsukaeta-v1-${n}`;
+    const v1 = await openDB(name, 1, {
+      upgrade(d) {
+        d.createObjectStore('purchases', { keyPath: 'id' });
+        d.createObjectStore('tasks', { keyPath: 'id' });
+        d.createObjectStore('logs', { keyPath: 'id' }).createIndex('taskDay', ['taskId', 'doneOn'], { unique: true });
+        d.createObjectStore('meta');
+      },
+    });
+    const s = sample();
+    for (const x of s.purchases) await v1.put('purchases', x);
+    for (const x of s.tasks) await v1.put('tasks', x);
+    for (const x of s.logs) await v1.put('logs', x);
+    await v1.put('meta', '2026-12-01', 'lastBackupOn');
+    v1.close();
+    const v2 = await openStore(name);
+    expect(await stored(v2)).toEqual(sorted(s));
+    expect((await loadAll(v2)).lastBackupOn).toBe('2026-12-01');
+    await addPhoto(v2, photo('ph1', 'p1'), jpeg(5000, 1));
+    expect((await stored(v2)).photos).toHaveLength(1);
+  });
+  it('第1版の書き出しファイルを読める', () => {
+    const { photos: _none, ...data } = sample();
+    const b = parse(JSON.stringify({ app: 'itsukaeta', format: 1, exportedAt: '2026-12-28T00:00:00.000Z', data }));
+    expect(b.format).toBe(1);
+    expect(b.data).toEqual(sample());
   });
 });
 
