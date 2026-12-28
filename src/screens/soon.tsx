@@ -3,13 +3,17 @@ import { daysBetween, formatLong, formatShort, weekday } from '../lib/date';
 import { BACKUP_NOTICE_DAYS, cycleText, remaining, soon, type Task } from '../lib/model';
 import { needsHomeScreen } from '../lib/platform';
 import { go } from '../lib/router';
+import { addSample, drawReceipt, hasSample, isSample, SAMPLE_PREFIX, sampleData } from '../lib/sample';
+import { shrink } from '../lib/image';
+import { messageOf } from '../lib/store';
 import { today } from '../lib/date';
 import type { Snapshot } from '../lib/store';
+import { useRef } from 'preact/hooks';
 import { DueCell, Nav, Plate, Row, Section } from '../ui';
 
 /** 最後の書き出しから30日以上（まだなら使い始めから）たっていれば、その日数 */
 export function backupAge(data: Snapshot): number | null {
-  const items = [...data.purchases, ...data.tasks];
+  const items = [...data.purchases, ...data.tasks].filter((x) => !isSample(x));
   if (!items.length) return null;
   const from = data.lastBackupOn ?? today(new Date(items.reduce((t, x) => Math.min(t, x.createdAt), Infinity)));
   const n = daysBetween(from, data.now);
@@ -35,7 +39,25 @@ export function DoneButton({ task, lastOn }: { task: Task; lastOn: string }) {
 }
 
 export function SoonScreen() {
-  const { data } = useApp();
+  const { data, store, notify } = useApp();
+  const busy = useRef(false);
+
+  async function trySample() {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const createdAt = Date.now();
+      const sample = sampleData(data.now, createdAt);
+      const first = sample.purchases[0]!;
+      const { image, ...size } = await shrink(await drawReceipt(first.purchasedOn));
+      const record = { id: `${SAMPLE_PREFIX}photo`, purchaseId: first.id, kind: 'receipt' as const, bytes: image.byteLength, createdAt, ...size };
+      await store.run((db) => addSample(db, sample, { record, image }));
+    } catch (e) {
+      notify(messageOf(e));
+    } finally {
+      busy.current = false;
+    }
+  }
   const { due, free } = soon(data, data.now);
   const age = backupAge(data);
   const thing = (id: string | null) => data.purchases.find((p) => p.id === id)?.name;
@@ -58,7 +80,19 @@ export function SoonScreen() {
             <button class="btn fill wide" type="button" onClick={() => go('add')}>
               登録する
             </button>
+            <button class="btn wide" type="button" onClick={() => void trySample()}>
+              サンプルで試す
+            </button>
           </div>
+        )}
+
+        {hasSample(data) && (
+          <p class="note">
+            サンプル（架空のデータ）が入っています。
+            <a href="#/settings" onClick={(e) => (e.preventDefault(), go('settings'))}>
+              設定で消す
+            </a>
+          </p>
         )}
 
         {!none && (

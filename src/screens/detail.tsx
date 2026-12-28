@@ -5,6 +5,7 @@ import { daysBetween, formatLong } from '../lib/date';
 import { averageInterval, cycleText, logsOf, nextDue, remaining, remainingText, warrantyUntil } from '../lib/model';
 import { go, replace } from '../lib/router';
 import { DueCell, KV, Row, Section, TopBar } from '../ui';
+import { CalendarButton } from './calendar';
 import { PhotoSection } from './photos';
 import { DoneButton } from './soon';
 
@@ -96,6 +97,7 @@ export function PurchaseDetail({ id }: { id: string }) {
           この家電の作業を追加
         </button>
       </Section>
+      {until && until >= data.now && <CalendarButton rowKey={`w-${id}`} text="保証の最終日をカレンダー用に書き出す" />}
     </main>
   );
 }
@@ -188,6 +190,7 @@ export function TaskDetail({ id }: { id: string }) {
             </button>
           )}
         </Section>
+        {due && <CalendarButton rowKey={`t-${id}`} text="次の予定をカレンダー用に書き出す" />}
       </main>
       <div class="bottom pair">
         <button class="btn" type="button" onClick={() => doneOn(t)}>

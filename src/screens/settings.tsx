@@ -5,42 +5,16 @@ import { additions, exportFile, parseFile, restore } from '../lib/backup';
 import { daysBetween, formatLong, today } from '../lib/date';
 import { setLastBackup } from '../lib/db';
 import { UserError } from '../lib/errors';
-import { isTouch, needsHomeScreen } from '../lib/platform';
+import { needsHomeScreen } from '../lib/platform';
 import { go, replace } from '../lib/router';
+import { hasSample, removeSample } from '../lib/sample';
+import { handOver } from '../lib/share';
 import { messageOf } from '../lib/store';
 import { Dialog, KV, Nav, Plate, Section, TopBar } from '../ui';
+import { CalendarButton } from './calendar';
 import { backupAge, HomeScreenNote } from './soon';
 
 const SOURCE = 'https://github.com/ossannote/itsukaeta';
-
-type HandOver = 'done' | 'cancelled' | 'ask';
-
-/**
- * ファイルを渡す。iPhone では共有画面、それ以外はダウンロード。
- * 写真が多くて準備に時間がかかると、iPhone は共有画面を開かせてくれない。
- * そのときは 'ask' を返し、もう一度ボタンを押してもらう。
- */
-async function handOver(file: File): Promise<HandOver> {
-  if (isTouch() && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file] });
-      return 'done';
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return 'cancelled';
-      if (e instanceof DOMException && e.name === 'NotAllowedError') return 'ask';
-      // 共有できない環境では、下のダウンロードに切り替える
-    }
-  }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = file.name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return 'done';
-}
 
 function sizeText(bytes: number): string {
   if (!bytes) return '';
@@ -147,6 +121,17 @@ export function SettingsScreen() {
           </p>
           {needsHomeScreen() && <HomeScreenNote />}
         </Section>
+        <Section title="カレンダー">
+          <p class="hint">保証の最終日と次の交換日を、カレンダーに入れるファイル（.ics）にします。</p>
+          <div class="gap">
+            <CalendarButton text="カレンダー用に書き出す" />
+          </div>
+        </Section>
+        {hasSample(data) && (
+          <Section title="サンプル">
+            <RemoveSampleButton />
+          </Section>
+        )}
         <Section title="アプリの情報">
           <KV
             rows={[
@@ -177,6 +162,24 @@ export function SettingsScreen() {
         </Dialog>
       )}
     </>
+  );
+}
+
+export function RemoveSampleButton() {
+  const { store, notify } = useApp();
+  return (
+    <button
+      class="btn wide"
+      type="button"
+      onClick={() =>
+        store.run(removeSample).then(
+          () => notify('サンプルを消しました。自分で登録したものは残っています。'),
+          (e) => notify(messageOf(e)),
+        )
+      }
+    >
+      サンプルを消す
+    </button>
   );
 }
 
