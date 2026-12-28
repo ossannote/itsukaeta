@@ -1,0 +1,161 @@
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { AppContext, type Pending } from './context';
+import { formatLong, formatShort, isDay, today, type Day } from './lib/date';
+import { deleteLog, putLog } from './lib/db';
+import { logsOf, nextDue, type Log, type Task } from './lib/model';
+import { useRoute } from './lib/router';
+import { messageOf, requestPersistence, type Store } from './lib/store';
+import { watchUpdate } from './lib/update';
+import { AddScreen, PurchaseEdit, TaskEdit } from './screens/forms';
+import { ImportScreen, LicensesScreen, SettingsScreen } from './screens/settings';
+import { PurchaseDetail, TaskDetail } from './screens/detail';
+import { SoonScreen } from './screens/soon';
+import { ThingsScreen } from './screens/things';
+import { Dialog, Field } from './ui';
+
+type Toast = { text: string; log?: Log; task?: Task };
+
+export function App({ store }: { store: Store }) {
+  const [data, setData] = useState(store.snapshot);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [asking, setAsking] = useState<{ task: Task; log?: Log } | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [update, setUpdate] = useState<(() => void) | null>(null);
+  const busy = useRef(false);
+  const route = useRoute();
+  const path = route.join('/');
+
+  useEffect(() => store.subscribe(() => setData(store.snapshot)), [store]);
+  useEffect(() => watchUpdate((apply) => setUpdate(() => apply)), []);
+
+  // 画面を移ったら帯を片づける。ただし保存直後の知らせは、移った先で見せる
+  const keep = useRef(false);
+  useEffect(() => {
+    if (!keep.current) setToast(null);
+    keep.current = false;
+  }, [path]);
+  const notify = useCallback((text: string) => {
+    keep.current = true;
+    setToast({ text });
+    setTimeout(() => (keep.current = false), 300);
+  }, []);
+  // 取り消しのない知らせは、しばらくしたら自分で消える
+  useEffect(() => {
+    if (!toast || toast.log) return;
+    const t = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  async function record(task: Task, log: Log) {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      await store.run((db) => putLog(db, log));
+      const last = logsOf(store.snapshot.logs, task.id)[0]!.doneOn;
+      const next = nextDue(last, task.cycle);
+      const when = log.doneOn === today() ? '今日の日付' : formatShort(log.doneOn, today());
+      setToast({
+        text: `「${task.name}」を${when}で記録しました。${next ? `次は${formatShort(next, today())}` : ''}`,
+        log,
+        task,
+      });
+      void requestPersistence();
+    } catch (e) {
+      setToast({ text: messageOf(e) });
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  const doneToday = (task: Task) =>
+    void record(task, { id: crypto.randomUUID(), taskId: task.id, doneOn: today(), createdAt: Date.now() });
+
+  async function undo(log: Log) {
+    try {
+      await store.run((db) => deleteLog(db, log.id));
+      setToast({ text: '記録を取り消しました。' });
+    } catch (e) {
+      setToast({ text: messageOf(e) });
+    }
+  }
+
+  const [page, a, b] = route;
+  let screen;
+  if (page === 'things') screen = <ThingsScreen />;
+  else if (page === 'add') screen = <AddScreen key={path} kind={a === 'task' ? 'task' : 'purchase'} purchaseId={b} />;
+  else if (page === 'purchase' && a) {
+    screen = b === 'edit' ? <PurchaseEdit key={path} id={a} /> : <PurchaseDetail id={a} />;
+  } else if (page === 'task' && a) screen = b === 'edit' ? <TaskEdit key={path} id={a} /> : <TaskDetail id={a} />;
+  else if (page === 'settings') screen = <SettingsScreen />;
+  else if (page === 'import') screen = <ImportScreen />;
+  else if (page === 'licenses') screen = <LicensesScreen />;
+  else screen = <SoonScreen />;
+
+  return (
+    <AppContext.Provider
+      value={{ data, store, doneToday, doneOn: (task) => setAsking({ task }), notify, pending, setPending }}
+    >
+      {__PREVIEW__ && <p class="preview-mark">確認用。データは本番と別です</p>}
+      {update && (
+        <div class="update" role="status">
+          <span>新しい版があります</span>
+          <button class="btn" type="button" onClick={update}>
+            更新する
+          </button>
+        </div>
+      )}
+      {screen}
+      <div class="toast-area" role="status">
+        {toast && (
+          <div class="toast">
+            <div class="toast-text">
+              <span>{toast.text}</span>
+              <button type="button" class="close" aria-label="閉じる" onClick={() => setToast(null)}>
+                ×
+              </button>
+            </div>
+            {toast.log && toast.task && (
+              <div class="pair">
+                <button class="btn" type="button" onClick={() => setAsking({ task: toast.task!, log: toast.log! })}>
+                  別の日付にする
+                </button>
+                <button class="btn strong" type="button" onClick={() => void undo(toast.log!)}>
+                  取り消す
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {asking && (
+        <DayDialog
+          name={asking.task.name}
+          initial={asking.log?.doneOn ?? data.now}
+          taken={data.logs.filter((l) => l.taskId === asking.task.id && l.id !== asking.log?.id).map((l) => l.doneOn)}
+          onCancel={() => setAsking(null)}
+          onOk={(doneOn) => {
+            const { task, log } = asking;
+            setAsking(null);
+            void record(task, { ...(log ?? { id: crypto.randomUUID(), taskId: task.id, createdAt: Date.now() }), doneOn });
+          }}
+        />
+      )}
+    </AppContext.Provider>
+  );
+}
+
+function DayDialog(p: { name: string; initial: Day; taken: Day[]; onOk: (d: Day) => void; onCancel: () => void }) {
+  const [day, setDay] = useState(p.initial);
+  const [error, setError] = useState<string>();
+  function ok() {
+    if (!isDay(day)) return setError('日付を入れてください。');
+    if (day > today()) return setError('未来の日付は記録できません。');
+    if (p.taken.includes(day)) return setError(`${formatLong(day)}はすでに記録があります。`);
+    p.onOk(day);
+  }
+  return (
+    <Dialog title={`「${p.name}」をやった日`} ok="記録する" onOk={ok} onCancel={p.onCancel}>
+      <Field label="日付" type="date" max={today()} value={day} onValue={setDay} error={error} />
+    </Dialog>
+  );
+}

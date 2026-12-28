@@ -57,13 +57,9 @@ jobs:
           node-version: 22
       - name: 本番を作る
         run: |
+          (cd main && npm ci && npm run build)
           mkdir -p site
-          if [ -f main/package.json ]; then
-            (cd main && npm ci && npm run build)
-            cp -R main/dist/. site/
-          else
-            cp -R main/placeholder/. site/
-          fi
+          cp -R main/dist/. site/
       - if: steps.pr.outputs.sha != ''
         name: 確認用を作る
         continue-on-error: true
