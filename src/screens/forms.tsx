@@ -1,10 +1,10 @@
 import type { ComponentChildren } from 'preact';
-import { useId, useRef, useState } from 'preact/hooks';
+import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { formatLong, isDay, today, type Day } from '../lib/date';
 import { createTask, deletePurchase, deleteTask, savePurchase, updateTask } from '../lib/db';
 import { LIMITS, logsOf, nextDue, normalizeUrl, warrantyUntil, type Cycle, type Purchase, type Task, type Unit, type Warranty } from '../lib/model';
-import { back, replace } from '../lib/router';
+import { back, replace, useLeaveGuard } from '../lib/router';
 import { messageOf, requestPersistence } from '../lib/store';
 import { Dialog, Field, Segments, TextArea, TopBar } from '../ui';
 import { Missing } from './detail';
@@ -17,8 +17,38 @@ function toInt(text: string): number | null {
   return /^\d{1,5}$/.test(t) ? Number(t) : null;
 }
 
+type Inputs = Record<string, string>;
+/** 登録の種類を切り替えても入力が残るよう、フォームの外で預かる */
+interface Draft {
+  values: Inputs;
+  /** もう一方の種類にだけある項目が入力されている */
+  otherDirty: boolean;
+  keep: (values: Inputs, first: Inputs) => void;
+}
+/** どちらの種類にもある項目。切り替えたときに引き継ぐ */
+const SHARED = ['name', 'memo'];
+
+/** フォームの入力。登録画面では、切り替える前の入力から始める */
+function useInputs<T extends Inputs>(initial: T, draft?: Draft) {
+  const [first] = useState(initial);
+  const [f, setF] = useState<T>({ ...initial, ...draft?.values });
+  useLayoutEffect(() => draft?.keep(f, first), [f]);
+  const set = (key: keyof T) => (v: string) => setF((o) => ({ ...o, [key]: v }));
+  const dirty = !!draft?.otherDirty || Object.keys(first).some((k) => f[k] !== first[k]);
+  return { f, set, dirty };
+}
+
 export function AddScreen({ kind, purchaseId }: { kind: 'purchase' | 'task'; purchaseId?: string }) {
   const [tab, setTab] = useState(kind);
+  const kept = useRef<Partial<Record<typeof kind, { values: Inputs; dirty: boolean }>>>({});
+  const other = kept.current[tab === 'purchase' ? 'task' : 'purchase'];
+  const draft: Draft = {
+    values: { ...kept.current[tab]?.values, ...(other && Object.fromEntries(SHARED.map((k) => [k, other.values[k]!]))) },
+    otherDirty: !!other?.dirty,
+    keep: (values, first) => {
+      kept.current[tab] = { values, dirty: Object.keys(first).some((k) => !SHARED.includes(k) && values[k] !== first[k]) };
+    },
+  };
   const pick = (
     <Segments
       label="登録するもの"
@@ -31,7 +61,7 @@ export function AddScreen({ kind, purchaseId }: { kind: 'purchase' | 'task'; pur
       onValue={setTab}
     />
   );
-  return tab === 'purchase' ? <PurchaseForm top={pick} /> : <TaskForm top={pick} purchaseId={purchaseId} />;
+  return tab === 'purchase' ? <PurchaseForm top={pick} draft={draft} /> : <TaskForm top={pick} draft={draft} purchaseId={purchaseId} />;
 }
 
 export function PurchaseEdit({ id }: { id: string }) {
@@ -59,6 +89,7 @@ function FormFrame(p: {
   const [ask, setAsk] = useState<'leave' | 'delete' | null>(null);
   const busy = useRef(false);
   const form = useRef<HTMLFormElement>(null);
+  useLeaveGuard(p.dirty, () => setAsk('leave'));
 
   async function guard(f: () => Promise<void>) {
     if (busy.current) return;
@@ -114,7 +145,7 @@ function FormFrame(p: {
   );
 }
 
-function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentChildren }) {
+function PurchaseForm({ purchase, top, draft }: { purchase?: Purchase; top?: ComponentChildren; draft?: Draft }) {
   const { data, store, notify } = useApp();
   const w = purchase?.warranty;
   const initial = {
@@ -130,10 +161,8 @@ function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentC
     manualUrl: purchase?.manualUrl ?? '',
     memo: purchase?.memo ?? '',
   };
-  const [first] = useState(initial);
-  const [f, setF] = useState(initial);
+  const { f, set, dirty } = useInputs(initial, draft);
   const [errors, setErrors] = useState<Errors>({});
-  const set = (key: keyof typeof f) => (v: string) => setF((o) => ({ ...o, [key]: v }));
 
   /** 入力から保証を組み立てる。直すところがあれば string を返す */
   function readWarranty(): Warranty | string {
@@ -190,7 +219,7 @@ function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentC
     <FormFrame
       title={purchase ? '編集' : '登録'}
       top={top}
-      dirty={JSON.stringify(f) !== JSON.stringify(first)}
+      dirty={dirty}
       submit={submit}
       remove={
         purchase && {
@@ -251,7 +280,7 @@ function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentC
   );
 }
 
-function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChildren; purchaseId?: string }) {
+function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: ComponentChildren; draft?: Draft; purchaseId?: string }) {
   const { data, store, notify } = useApp();
   const linkId = useId();
   const latest: Day | undefined = task && logsOf(data.logs, task.id)[0]?.doneOn;
@@ -264,10 +293,8 @@ function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChild
     purchaseId: data.purchases.some((p) => p.id === linked) ? linked! : '',
     memo: task?.memo ?? '',
   };
-  const [first] = useState(initial);
-  const [f, setF] = useState(initial);
+  const { f, set, dirty } = useInputs(initial, draft);
   const [errors, setErrors] = useState<Errors>({});
-  const set = (key: keyof typeof f) => (v: string) => setF((o) => ({ ...o, [key]: v }));
 
   const n = toInt(f.n);
   const okN = n !== null && n >= 1 && n <= LIMITS.cycle;
@@ -301,7 +328,7 @@ function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChild
     };
     await store.run((db) =>
       task
-        ? updateTask(db, item, f.lastOn)
+        ? updateTask(db, item)
         : createTask(db, item, { id: crypto.randomUUID(), taskId: item.id, doneOn: f.lastOn, createdAt: now }),
     );
     void requestPersistence();
@@ -313,7 +340,7 @@ function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChild
     <FormFrame
       title={task ? '編集' : '登録'}
       top={top}
-      dirty={JSON.stringify(f) !== JSON.stringify(first)}
+      dirty={dirty}
       submit={submit}
       remove={
         task && {
@@ -327,7 +354,7 @@ function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChild
       }
     >
       <Field label="名前" required maxLength={LIMITS.name} value={f.name} onValue={set('name')} error={errors.name} autocomplete="off" />
-      <Field label="前回の日付" required type="date" max={today()} value={f.lastOn} onValue={set('lastOn')} error={errors.lastOn} />
+      {!task && <Field label="前回の日付" required type="date" max={today()} value={f.lastOn} onValue={set('lastOn')} error={errors.lastOn} />}
       <div class="group">
         <Segments
           label="周期"
@@ -361,6 +388,7 @@ function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChild
         </select>
       </div>
       <TextArea label="メモ" maxLength={LIMITS.memo} value={f.memo} onValue={set('memo')} />
+      {task && <p class="hint">やった日付は、前の画面の「履歴」の「直す」で変えられます。</p>}
     </FormFrame>
   );
 }

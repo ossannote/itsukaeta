@@ -107,6 +107,95 @@ test('入力の途中で戻るときは確かめる', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'いつかえた' })).toBeVisible();
 });
 
+test('入力の途中では、ブラウザの「戻る」でも確かめる', async ({ page }) => {
+  await nav(page, '買ったもの');
+  await nav(page, '登録');
+  await page.getByLabel('名前').fill('途中');
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => history.back());
+    await page.getByRole('button', { name: '入力を続ける' }).click();
+    await expect(page).toHaveURL(/#\/add$/);
+    await expect(page.getByLabel('名前')).toHaveValue('途中');
+  }
+  await page.evaluate(() => history.back());
+  await page.getByRole('button', { name: '保存せず戻る' }).click();
+  await expect(page.getByRole('heading', { name: '買ったもの' })).toBeVisible();
+  // 何も入力していなければ、そのまま戻る
+  await nav(page, '登録');
+  await page.evaluate(() => history.back());
+  await expect(page.getByRole('heading', { name: '買ったもの' })).toBeVisible();
+  // 保存では止まらない
+  await nav(page, '登録');
+  await page.getByLabel('名前').fill('ポット');
+  await page.getByRole('button', { name: '保存する' }).click();
+  await page.getByRole('button', { name: '編集' }).click();
+  await page.getByLabel('名前').fill('電気ポット');
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByRole('heading', { name: '電気ポット' })).toBeVisible();
+  await page.evaluate(() => history.back());
+  await expect(page.getByRole('heading', { name: '買ったもの' })).toBeVisible();
+});
+
+test('登録の種類を切り替えても入力が残る', async ({ page }) => {
+  const kind = (name: string) => page.getByRole('radio', { name, exact: true }).check();
+  await nav(page, '登録');
+  await page.getByLabel('名前').fill('冷蔵庫');
+  await page.getByLabel('年', { exact: true }).fill('5');
+  await kind('くり返すこと');
+  await expect(page.getByLabel('名前')).toHaveValue('冷蔵庫');
+  await page.getByLabel('名前').fill('製氷機の掃除');
+  await page.getByLabel('何か月ごと').fill('3');
+  await kind('買ったもの');
+  await expect(page.getByLabel('名前')).toHaveValue('製氷機の掃除');
+  await expect(page.getByLabel('年', { exact: true })).toHaveValue('5');
+  await kind('くり返すこと');
+  await expect(page.getByLabel('何か月ごと')).toHaveValue('3');
+  // 見えていないほうにだけ入力が残っていても、戻るときに確かめる
+  await page.getByLabel('何か月ごと').fill('1');
+  await page.getByLabel('名前').fill('');
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: '入力を続ける' }).click();
+  await page.getByLabel('名前').fill('製氷機の掃除');
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByText('1か月ごと')).toBeVisible();
+});
+
+test('詳細から戻ると、一覧の元の位置に戻る', async ({ page }) => {
+  const data = sample();
+  const base = data.purchases[0]!;
+  data.purchases.push(...Array.from({ length: 30 }, (_, i) => ({ ...base, id: `many${i}`, name: `家電${i}` })));
+  await load(page, serialize(data));
+  await page.getByRole('button', { name: '追加する' }).click();
+  await nav(page, '買ったもの');
+  const y = () => page.evaluate(() => Math.round(scrollY));
+  await expect(row(page, '家電29')).toBeAttached();
+  await page.evaluate(() => scrollTo(0, 1200));
+  // 押す操作で画面が動かないよう、いま見えている行を押す
+  await page.evaluate(() => (document.elementFromPoint(150, 300)!.closest('a') as HTMLElement).click());
+  await expect(page.getByRole('button', { name: '編集' })).toBeVisible();
+  expect(await y()).toBe(0);
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(row(page, '家電29')).toBeAttached();
+  await expect.poll(y).toBe(1200);
+  // タブで移ったときは先頭から
+  await nav(page, 'そろそろ');
+  await expect.poll(y).toBe(0);
+});
+
+test('作業を編集しても、履歴は変わらない', async ({ page }) => {
+  await addTask(page, '浄水カートリッジ', '2026-11-07', '日', '90');
+  await nav(page, 'そろそろ');
+  await row(page, '浄水カートリッジ').getByRole('link').click();
+  await page.getByRole('button', { name: '編集' }).click();
+  await expect(page.getByLabel('前回の日付')).toHaveCount(0);
+  await page.getByLabel('何日ごと').fill('60');
+  await expect(page.getByText('次は 2027年1月6日')).toBeVisible();
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByText('60日ごと')).toBeVisible();
+  await expect(page.getByRole('listitem')).toHaveText(/2026\/11\/07最初の記録/);
+});
+
 test('読み込み、書き出し、置き換えで内容が一致する', async ({ page }) => {
   await load(page, '{"app":"itsukaeta","format":99}');
   await expect(page.getByText('新しい版のアプリで書き出されたファイルです')).toBeVisible();

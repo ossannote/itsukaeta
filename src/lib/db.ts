@@ -83,21 +83,9 @@ export async function createTask(db: DB, task: Task, first: Log): Promise<void> 
   await tx.done;
 }
 
-/** 作業の内容を直す。lastOn が変わっていれば、最新の記録の日付も直す */
-export async function updateTask(db: DB, task: Task, lastOn: Day): Promise<void> {
-  const tx = db.transaction(['tasks', 'logs'], 'readwrite');
-  const logs = tx.objectStore('logs');
-  const [latest, previous] = (await logs.getAll())
-    .filter((l) => l.taskId === task.id)
-    .sort((a, b) => (a.doneOn < b.doneOn ? 1 : -1));
-  if (previous && lastOn <= previous.doneOn) {
-    tx.abort();
-    await tx.done.catch(() => {});
-    throw new UserError(`ひとつ前の記録（${previous.doneOn.replaceAll('-', '/')}）より後の日付にしてください。`);
-  }
-  if (latest && latest.doneOn !== lastOn) void logs.put({ ...latest, doneOn: lastOn });
-  void tx.objectStore('tasks').put(task);
-  await tx.done;
+/** 作業の内容を直す。記録の日付は putLog で直す */
+export async function updateTask(db: DB, task: Task): Promise<void> {
+  await db.put('tasks', task);
 }
 
 export async function deleteTask(db: DB, id: string): Promise<void> {
