@@ -1,21 +1,22 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Day } from './date';
 import { UserError } from './errors';
-import type { Data, Log, Purchase, Task } from './model';
+import type { Data, Log, Photo, PhotoKind, Purchase, Task } from './model';
 
-/** 同じドメインの他アプリと混ざらないよう、名前は必ず itsukaeta で始める */
-export const DB_NAME = __PREVIEW__ ? 'itsukaeta-preview' : 'itsukaeta';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 interface Schema extends DBSchema {
   purchases: { key: string; value: Purchase };
   tasks: { key: string; value: Task };
   logs: { key: string; value: Log; indexes: { taskDay: [string, string] } };
+  photos: { key: string; value: Photo; indexes: { purchaseId: string } };
+  /** 写真の本体。キーは photos と同じ */
+  images: { key: string; value: ArrayBuffer };
   meta: { key: string; value: string };
 }
 export type DB = IDBPDatabase<Schema>;
 
-export function openStore(name = DB_NAME, onStale?: () => void): Promise<DB> {
+export function openStore(name: string, onStale?: () => void): Promise<DB> {
   return openDB<Schema>(name, DB_VERSION, {
     // 版を上げるときは「if (from < 2) …」を下に足していく。既存の段は書き換えない
     upgrade(db, from) {
@@ -24,6 +25,10 @@ export function openStore(name = DB_NAME, onStale?: () => void): Promise<DB> {
         db.createObjectStore('tasks', { keyPath: 'id' });
         db.createObjectStore('logs', { keyPath: 'id' }).createIndex('taskDay', ['taskId', 'doneOn'], { unique: true });
         db.createObjectStore('meta');
+      }
+      if (from < 2) {
+        db.createObjectStore('photos', { keyPath: 'id' }).createIndex('purchaseId', 'purchaseId');
+        db.createObjectStore('images');
       }
     },
     // 別の画面で新しい版が開かれたら、場所を譲って読み直しを促す
@@ -35,15 +40,17 @@ export function openStore(name = DB_NAME, onStale?: () => void): Promise<DB> {
 }
 
 export async function loadAll(db: DB): Promise<Data & { lastBackupOn: Day | null }> {
-  const tx = db.transaction(['purchases', 'tasks', 'logs', 'meta']);
-  const [purchases, tasks, logs, last] = await Promise.all([
+  const tx = db.transaction(['purchases', 'tasks', 'logs', 'photos', 'meta']);
+  const [purchases, tasks, logs, photos, last] = await Promise.all([
     tx.objectStore('purchases').getAll(),
     tx.objectStore('tasks').getAll(),
     tx.objectStore('logs').getAll(),
+    tx.objectStore('photos').getAll(),
     tx.objectStore('meta').get('lastBackupOn'),
     tx.done,
   ]);
-  return { purchases, tasks, logs, lastBackupOn: last ?? null };
+  photos.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
+  return { purchases, tasks, logs, photos, lastBackupOn: last ?? null };
 }
 
 export const setLastBackup = (db: DB, day: Day) => db.put('meta', day, 'lastBackupOn');
@@ -52,12 +59,16 @@ export async function savePurchase(db: DB, purchase: Purchase): Promise<void> {
   await db.put('purchases', purchase);
 }
 
-/** 家電を消す。ひも付いた作業は残し、ひも付けだけを外す */
+/** 家電と写真を消す。ひも付いた作業は残し、ひも付けだけを外す */
 export async function deletePurchase(db: DB, id: string): Promise<void> {
-  const tx = db.transaction(['purchases', 'tasks'], 'readwrite');
+  const tx = db.transaction(['purchases', 'tasks', 'photos', 'images'], 'readwrite');
   const tasks = tx.objectStore('tasks');
   for (const task of await tasks.getAll()) {
     if (task.purchaseId === id) void tasks.put({ ...task, purchaseId: null });
+  }
+  for (const key of await tx.objectStore('photos').index('purchaseId').getAllKeys(id)) {
+    void tx.objectStore('photos').delete(key);
+    void tx.objectStore('images').delete(key);
   }
   void tx.objectStore('purchases').delete(id);
   await tx.done;
@@ -109,4 +120,42 @@ export async function putLog(db: DB, log: Log): Promise<void> {
   await tx.done;
 }
 
-export const deleteLog = (db: DB, id: string) => db.delete('logs', id);
+/** 記録を消す。作業には「前回の日付」が必ず要るので、最後の1件は消せない */
+export async function deleteLog(db: DB, id: string): Promise<void> {
+  const tx = db.transaction('logs', 'readwrite');
+  const log = await tx.store.get(id);
+  if (log) {
+    const rest = (await tx.store.getAll()).filter((l) => l.taskId === log.taskId);
+    if (rest.length < 2) {
+      await tx.done;
+      throw new UserError('記録が1件だけのときは消せません。日付を直すか、作業ごと削除してください。');
+    }
+    void tx.store.delete(id);
+  }
+  await tx.done;
+}
+
+export async function addPhoto(db: DB, photo: Photo, image: ArrayBuffer): Promise<void> {
+  const tx = db.transaction(['purchases', 'photos', 'images'], 'readwrite');
+  if (!(await tx.objectStore('purchases').getKey(photo.purchaseId))) {
+    await tx.done;
+    throw new UserError('この家電は削除されています。');
+  }
+  await Promise.all([tx.objectStore('photos').add(photo), tx.objectStore('images').add(image, photo.id), tx.done]);
+}
+
+export const loadImage = (db: DB, id: string) => db.get('images', id);
+
+export async function setPhotoKind(db: DB, id: string, kind: PhotoKind): Promise<void> {
+  const tx = db.transaction('photos', 'readwrite');
+  const photo = await tx.store.get(id);
+  if (photo) void tx.store.put({ ...photo, kind });
+  await tx.done;
+}
+
+export async function deletePhoto(db: DB, id: string): Promise<void> {
+  const tx = db.transaction(['photos', 'images'], 'readwrite');
+  void tx.objectStore('photos').delete(id);
+  void tx.objectStore('images').delete(id);
+  await tx.done;
+}

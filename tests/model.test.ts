@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextDue, normalizeUrl, remaining, remainingText, soon, warrantyUntil } from '../src/lib/model';
+import { averageInterval, nextDue, normalizeUrl, remaining, remainingText, search, soon, warrantyUntil } from '../src/lib/model';
 import { log, purchase, task } from './fixtures';
 
 const now = '2026-12-28';
@@ -39,6 +39,7 @@ describe('そろそろの一覧', () => {
     ],
     tasks: [task('over', { cycle: { n: 1, unit: 'day' } }), task('free'), task('older')],
     logs: [log('a', 'over', '2026-12-01'), log('b', 'over', '2026-12-20'), log('c', 'free', '2026-09-24'), log('d', 'older', '2026-01-01')],
+    photos: [],
   };
   it('期限の近い順。保証は当日まで出し、翌日に外す。作業は過ぎても残す', () => {
     expect(soon(data, now).due.map((r) => r.key)).toEqual(['t-over', 'w-last', 'w-later']);
@@ -49,6 +50,39 @@ describe('そろそろの一覧', () => {
     expect(soon(data, now).free.map((r) => r.task.id)).toEqual(['older', 'free']);
   });
   it('保証期間から最終日を計算する', () => expect(warrantyUntil(data.purchases[2]!)).toBe('2027-01-19'));
+});
+
+describe('実際の平均間隔', () => {
+  const logs = (...days: string[]) => days.map((doneOn) => ({ doneOn }));
+  it('最初と最後の記録から求める。順番は問わない', () => {
+    expect(averageInterval(logs('2026-12-11', '2026-10-24', '2026-11-24', '2026-11-10'))).toBe(16);
+    expect(averageInterval(logs('2024-02-28', '2024-03-01'))).toBe(2);
+  });
+  it('1件以下では求めない', () => {
+    expect(averageInterval([])).toBeNull();
+    expect(averageInterval(logs('2026-12-11'))).toBeNull();
+  });
+});
+
+describe('検索', () => {
+  const list = [
+    purchase('a', { name: '空気清浄機', maker: '見本電機', model: 'AP-20X', memo: '寝室' }),
+    purchase('b', { name: 'ドライヤー', maker: 'サンプル工業', model: 'ｄｒ１０' }),
+  ];
+  const ids = (q: string) => search(list, q).map((p) => p.id);
+  it.each([
+    ['', ['a', 'b']],
+    ['　', ['a', 'b']],
+    ['清浄', ['a']],
+    ['見本', ['a']],
+    ['ap-20', ['a']],
+    ['AP20x', ['a']],
+    ['ＤＲ10', ['b']],
+    ['どらいやー', ['b']],
+    ['ﾄﾞﾗｲﾔｰ', ['b']],
+    ['寝室 見本', ['a']],
+    ['寝室 サンプル', []],
+  ])('「%s」', (q, expected) => expect(ids(q)).toEqual(expected));
 });
 
 describe('説明書のURL', () => {

@@ -1,4 +1,4 @@
-import type { Data, Log, Purchase, Task } from '../src/lib/model';
+import type { Data, Log, Photo, Purchase, Task } from '../src/lib/model';
 
 export const purchase = (id: string, o: Partial<Purchase> = {}): Purchase => ({
   id,
@@ -26,7 +26,25 @@ export const task = (id: string, o: Partial<Task> = {}): Task => ({
 });
 export const log = (id: string, taskId: string, doneOn: string): Log => ({ id, taskId, doneOn, createdAt: 1 });
 
-/** すべての項目を使った架空のデータ */
+/** JPEG の目印だけを持つ、テスト用の中身 */
+export const jpeg = (size: number, seed: number): ArrayBuffer => {
+  const b = new Uint8Array(size).map((_, i) => (i * 31 + seed) & 255);
+  b.set([0xff, 0xd8, 0xff]);
+  return b.buffer;
+};
+export const photo = (id: string, purchaseId: string, o: Partial<Photo> = {}): Photo => ({
+  id,
+  purchaseId,
+  kind: 'receipt',
+  width: 1800,
+  height: 2400,
+  bytes: 5000,
+  thumb: jpeg(200, 7),
+  createdAt: 1,
+  ...o,
+});
+
+/** 写真以外のすべての項目を使った架空のデータ */
 export const sample = (): Data => ({
   purchases: [
     purchase('p1', {
@@ -54,4 +72,5 @@ export const sample = (): Data => ({
     log('l4', 't3', '2024-02-29'),
     log('l5', 't4', '2026-09-24'),
   ],
+  photos: [],
 });

@@ -41,10 +41,32 @@ export interface Log {
   createdAt: number;
 }
 
+export type PhotoKind = 'receipt' | 'warranty' | 'other';
+export const PHOTO_KINDS: [PhotoKind, string][] = [
+  ['receipt', 'レシート'],
+  ['warranty', '保証書'],
+  ['other', 'その他'],
+];
+export const photoKindText = (kind: PhotoKind) => PHOTO_KINDS.find(([k]) => k === kind)![1];
+
+/** 写真の情報と一覧用の縮小画像。大きい画像の本体は別に保存し、見るときだけ読む */
+export interface Photo {
+  id: string;
+  purchaseId: string;
+  kind: PhotoKind;
+  width: number;
+  height: number;
+  /** 本体のバイト数 */
+  bytes: number;
+  thumb: ArrayBuffer;
+  createdAt: number;
+}
+
 export interface Data {
   purchases: Purchase[];
   tasks: Task[];
   logs: Log[];
+  photos: Photo[];
 }
 
 export const LIMITS = { years: 99, months: 1188, cycle: 9999, name: 100, text: 200, url: 2000, memo: 5000 };
@@ -71,6 +93,32 @@ export function cycleText(cycle: Cycle): string {
 /** 作業の記録を新しい順に返す */
 export function logsOf(logs: Log[], taskId: string): Log[] {
   return logs.filter((l) => l.taskId === taskId).sort((a, b) => (a.doneOn < b.doneOn ? 1 : -1));
+}
+
+/** 実際の平均間隔（日）。記録が2件以上あるときだけ求まる */
+export function averageInterval(logs: Pick<Log, 'doneOn'>[]): number | null {
+  if (logs.length < 2) return null;
+  const days = logs.map((l) => l.doneOn).sort();
+  return Math.round(daysBetween(days[0]!, days.at(-1)!) / (days.length - 1));
+}
+
+/** 検索用に表記をそろえる：全角と半角、大文字と小文字、カタカナとひらがな、型番のハイフン */
+function fold(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
+    .replace(/[-\u2010-\u2015\u2212]/g, '');
+}
+
+/** 名前、メーカー、型番、メモから探す。空白で区切った言葉をすべて含むものを返す */
+export function search(purchases: Purchase[], query: string): Purchase[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return purchases;
+  return purchases.filter((p) => {
+    const text = fold([p.name, p.maker, p.model, p.memo].join('\n'));
+    return words.every((w) => text.includes(w));
+  });
 }
 
 export interface Remaining {

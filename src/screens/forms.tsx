@@ -184,6 +184,7 @@ function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentC
     purchase ? back() : replace(`purchase/${item.id}`);
   }
 
+  const photos = purchase ? data.photos.filter((p) => p.purchaseId === purchase.id).length : 0;
   const linked = purchase ? data.tasks.filter((t) => t.purchaseId === purchase.id).length : 0;
   return (
     <FormFrame
@@ -193,7 +194,7 @@ function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentC
       submit={submit}
       remove={
         purchase && {
-          text: `「${purchase.name}」を削除します。${linked ? `ひも付いた作業${linked}件は残ります。` : ''}元に戻せません。`,
+          text: `「${purchase.name}」を削除します。${photos ? `写真${photos}枚も消えます。` : ''}${linked ? `ひも付いた作業${linked}件は残ります。` : ''}元に戻せません。`,
           run: async () => {
             await store.run((db) => deletePurchase(db, purchase.id));
             notify('削除しました。');

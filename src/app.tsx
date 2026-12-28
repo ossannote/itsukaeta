@@ -9,6 +9,7 @@ import { watchUpdate } from './lib/update';
 import { AddScreen, PurchaseEdit, TaskEdit } from './screens/forms';
 import { ImportScreen, LicensesScreen, SettingsScreen } from './screens/settings';
 import { PurchaseDetail, TaskDetail } from './screens/detail';
+import { PhotoScreen } from './screens/photos';
 import { SoonScreen } from './screens/soon';
 import { ThingsScreen } from './screens/things';
 import { Dialog, Field } from './ui';
@@ -18,7 +19,7 @@ type Toast = { text: string; log?: Log; task?: Task };
 export function App({ store }: { store: Store }) {
   const [data, setData] = useState(store.snapshot);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [asking, setAsking] = useState<{ task: Task; log?: Log } | null>(null);
+  const [asking, setAsking] = useState<{ task: Task; log?: Log; history?: boolean } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [update, setUpdate] = useState<(() => void) | null>(null);
   const busy = useRef(false);
@@ -46,7 +47,7 @@ export function App({ store }: { store: Store }) {
     return () => clearTimeout(t);
   }, [toast]);
 
-  async function record(task: Task, log: Log) {
+  async function record(task: Task, log: Log, fix = false) {
     if (busy.current) return;
     busy.current = true;
     try {
@@ -54,6 +55,7 @@ export function App({ store }: { store: Store }) {
       const last = logsOf(store.snapshot.logs, task.id)[0]!.doneOn;
       const next = nextDue(last, task.cycle);
       const when = log.doneOn === today() ? '今日の日付' : formatShort(log.doneOn, today());
+      if (fix) return setToast({ text: '記録を直しました。' });
       setToast({
         text: `「${task.name}」を${when}で記録しました。${next ? `次は${formatShort(next, today())}` : ''}`,
         log,
@@ -70,10 +72,10 @@ export function App({ store }: { store: Store }) {
   const doneToday = (task: Task) =>
     void record(task, { id: crypto.randomUUID(), taskId: task.id, doneOn: today(), createdAt: Date.now() });
 
-  async function undo(log: Log) {
+  async function undo(log: Log, text = '記録を取り消しました。') {
     try {
       await store.run((db) => deleteLog(db, log.id));
-      setToast({ text: '記録を取り消しました。' });
+      setToast({ text });
     } catch (e) {
       setToast({ text: messageOf(e) });
     }
@@ -86,6 +88,7 @@ export function App({ store }: { store: Store }) {
   else if (page === 'purchase' && a) {
     screen = b === 'edit' ? <PurchaseEdit key={path} id={a} /> : <PurchaseDetail id={a} />;
   } else if (page === 'task' && a) screen = b === 'edit' ? <TaskEdit key={path} id={a} /> : <TaskDetail id={a} />;
+  else if (page === 'photo' && a) screen = <PhotoScreen key={a} id={a} />;
   else if (page === 'settings') screen = <SettingsScreen />;
   else if (page === 'import') screen = <ImportScreen />;
   else if (page === 'licenses') screen = <LicensesScreen />;
@@ -93,7 +96,16 @@ export function App({ store }: { store: Store }) {
 
   return (
     <AppContext.Provider
-      value={{ data, store, doneToday, doneOn: (task) => setAsking({ task }), notify, pending, setPending }}
+      value={{
+        data,
+        store,
+        doneToday,
+        doneOn: (task) => setAsking({ task }),
+        editLog: (task, log) => setAsking({ task, log, history: true }),
+        notify,
+        pending,
+        setPending,
+      }}
     >
       {__PREVIEW__ && <p class="preview-mark">確認用。データは本番と別です</p>}
       {update && (
@@ -132,11 +144,17 @@ export function App({ store }: { store: Store }) {
           name={asking.task.name}
           initial={asking.log?.doneOn ?? data.now}
           taken={data.logs.filter((l) => l.taskId === asking.task.id && l.id !== asking.log?.id).map((l) => l.doneOn)}
+          fix={asking.history}
+          onDelete={
+            asking.history && data.logs.filter((l) => l.taskId === asking.task.id).length > 1
+              ? () => (setAsking(null), void undo(asking.log!, '記録を消しました。'))
+              : undefined
+          }
           onCancel={() => setAsking(null)}
           onOk={(doneOn) => {
-            const { task, log } = asking;
+            const { task, log, history } = asking;
             setAsking(null);
-            void record(task, { ...(log ?? { id: crypto.randomUUID(), taskId: task.id, createdAt: Date.now() }), doneOn });
+            void record(task, { ...(log ?? { id: crypto.randomUUID(), taskId: task.id, createdAt: Date.now() }), doneOn }, history);
           }}
         />
       )}
@@ -144,7 +162,7 @@ export function App({ store }: { store: Store }) {
   );
 }
 
-function DayDialog(p: { name: string; initial: Day; taken: Day[]; onOk: (d: Day) => void; onCancel: () => void }) {
+function DayDialog(p: { name: string; initial: Day; taken: Day[]; fix?: boolean; onDelete?: () => void; onOk: (d: Day) => void; onCancel: () => void }) {
   const [day, setDay] = useState(p.initial);
   const [error, setError] = useState<string>();
   function ok() {
@@ -154,8 +172,13 @@ function DayDialog(p: { name: string; initial: Day; taken: Day[]; onOk: (d: Day)
     p.onOk(day);
   }
   return (
-    <Dialog title={`「${p.name}」をやった日`} ok="記録する" onOk={ok} onCancel={p.onCancel}>
+    <Dialog title={p.fix ? '記録を直す' : `「${p.name}」をやった日`} ok={p.fix ? '直す' : '記録する'} onOk={ok} onCancel={p.onCancel}>
       <Field label="日付" type="date" max={today()} value={day} onValue={setDay} error={error} />
+      {p.onDelete && (
+        <button class="btn danger wide" type="button" onClick={p.onDelete}>
+          この記録を消す
+        </button>
+      )}
     </Dialog>
   );
 }

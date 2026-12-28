@@ -1,12 +1,17 @@
+import { useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { formatShort } from '../lib/date';
-import { remaining, warrantyUntil, type Purchase } from '../lib/model';
+import { remaining, search, warrantyUntil, type Purchase } from '../lib/model';
 import { go } from '../lib/router';
-import { DueCell, Nav, Plate, Row, Section } from '../ui';
+import { DueCell, Field, Nav, Plate, Row, Section } from '../ui';
+
+/** 詳細から戻ったときに同じ検索結果を見せるため、画面の外に持つ */
+let lastQuery = '';
 
 export function ThingsScreen() {
   const { data } = useApp();
-  const items = data.purchases.map((p) => ({ p, until: warrantyUntil(p) }));
+  const [query, setQuery] = useState(lastQuery);
+  const items = search(data.purchases, query).map((p) => ({ p, until: warrantyUntil(p) }));
   const byDue = (a: { until: string | null }, b: { until: string | null }) => (a.until! < b.until! ? -1 : 1);
   const active = items.filter((x) => x.until && x.until >= data.now).sort(byDue);
   const expired = items.filter((x) => x.until && x.until < data.now).sort((a, b) => -byDue(a, b));
@@ -28,9 +33,24 @@ export function ThingsScreen() {
     <>
       <main class="page">
         <Plate title="買ったもの" sub="家電などの保証と控え">
-          <strong>{items.length}件</strong>
+          <strong>{data.purchases.length}件</strong>
         </Plate>
-        {!items.length && (
+        {data.purchases.length > 0 && (
+          <Field
+            label="さがす（名前・メーカー・型番・メモ）"
+            type="search"
+            autocomplete="off"
+            autocapitalize="none"
+            value={query}
+            onValue={(v) => setQuery((lastQuery = v))}
+          />
+        )}
+        {data.purchases.length > 0 && query.trim() && (
+          <p class="hint" role="status">
+            {items.length ? `${items.length}件見つかりました。` : '見つかりませんでした。言葉を短くするか、変えてみてください。'}
+          </p>
+        )}
+        {!data.purchases.length && (
           <div class="empty">
             <p>買ったものを登録すると、保証の期限や型番をここで確かめられます。</p>
             <button class="btn fill wide" type="button" onClick={() => go('add')}>
