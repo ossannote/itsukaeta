@@ -1,0 +1,92 @@
+# GitHub Pages への公開。
+#   /itsukaeta/          … main の内容（本番）
+#   /itsukaeta/preview/  … 開いている最新の PR の内容（確認用。データは本番と別）
+# PR は CI に通ったあと、main 側にあるこのファイルの手順で公開する。
+# フォークからの PR は公開しない。
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main
+          persist-credentials: false
+      - id: pr
+        name: 公開する PR を探す
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&sort=created&direction=desc&per_page=50" \
+            --jq "[.[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\")][0].head.sha // empty")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - if: steps.pr.outputs.sha != ''
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          path: preview
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: 本番を作る
+        run: |
+          mkdir -p site
+          if [ -f main/package.json ]; then
+            (cd main && npm ci && npm run build)
+            cp -R main/dist/. site/
+          else
+            cp -R main/placeholder/. site/
+          fi
+      - if: steps.pr.outputs.sha != ''
+        name: 確認用を作る
+        continue-on-error: true
+        env:
+          ITSUKAETA_PREVIEW: '1'
+        run: |
+          test -f preview/package.json
+          (cd preview && npm ci && npm run build)
+          mkdir -p site/preview
+          cp -R preview/dist/. site/preview/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
