@@ -119,7 +119,7 @@ test('読み込み、書き出し、置き換えで内容が一致する', async
   await nav(page, '設定');
   await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: '書き出す' }).click();
+  await page.getByRole('button', { name: '書き出す', exact: true }).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('itsukaeta-2026-12-28.json');
   const text = readFileSync(await saved.path(), 'utf8');
@@ -187,7 +187,7 @@ test('写真を追加し、写真込みで書き出して読み込む', async ({
   await nav(page, '設定');
   await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: '書き出す' }).click();
+  await page.getByRole('button', { name: '書き出す', exact: true }).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('itsukaeta-2026-12-28.zip');
   await page.getByLabel('読み込むファイル').setInputFiles(await saved.path());
@@ -210,7 +210,7 @@ test('共有画面を開けなかったら、もう一度押してもらう', as
     Object.defineProperty(navigator, 'canShare', { value: () => true });
     Object.defineProperty(navigator, 'share', { value: share });
   });
-  await page.getByRole('button', { name: '書き出す' }).click();
+  await page.getByRole('button', { name: '書き出す', exact: true }).click();
   await expect(page.getByText('まだ書き出していません')).toBeVisible();
   await page.getByRole('button', { name: '保存先を選ぶ' }).click();
   await expect(page.getByText('（2026年12月28日）')).toBeVisible();
@@ -228,6 +228,39 @@ test('履歴の日付を直し、消す', async ({ page }) => {
   await page.getByRole('button', { name: '2026年12月1日の記録を直す' }).click();
   await page.getByRole('button', { name: 'この記録を消す' }).click();
   await expect(page.getByText('記録が2件になると出ます')).toBeVisible();
+});
+
+test('サンプルを入れて試し、まとめて消す', async ({ page }) => {
+  await page.getByRole('button', { name: 'サンプルで試す' }).click();
+  await expect(row(page, 'フィルター掃除')).toContainText('3日過ぎています');
+  await expect(row(page, '歯ブラシ')).toContainText('今日');
+  await page.getByRole('link', { name: '設定で消す' }).click();
+  await page.getByRole('button', { name: 'サンプルを消す' }).click();
+  await nav(page, 'そろそろ');
+  await expect(page.getByText('まだ登録がありません。')).toBeVisible();
+});
+
+test('カレンダー用のファイルを、1件とまとめての両方で書き出す', async ({ page }) => {
+  await page.getByRole('button', { name: 'サンプルで試す' }).click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
+  const save = async (button: string) => {
+    await page.getByRole('button', { name: button }).click();
+    await page.getByRole('radio', { name: '前日' }).check();
+    const download = page.waitForEvent('download');
+    await page.getByRole('dialog').getByRole('button', { name: '書き出す' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('itsukaeta-calendar-2026-12-28.ics');
+    return readFileSync(await file.path(), 'utf8');
+  };
+  await row(page, 'フィルター掃除').getByRole('link').click();
+  const one = await save('次の予定をカレンダー用に書き出す');
+  expect(one.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+  expect(one).toContain('DTSTART;VALUE=DATE:20261228');
+  await page.getByRole('button', { name: '戻る' }).click();
+  await nav(page, '設定');
+  const all = await save('カレンダー用に書き出す');
+  expect(all.match(/BEGIN:VEVENT/g)).toHaveLength(5);
+  expect(all.match(/TRIGGER:-PT15H/g)).toHaveLength(5);
 });
 
 test('オフラインで開け、他アプリのキャッシュを消さない', async ({ page, context, browserName }) => {
