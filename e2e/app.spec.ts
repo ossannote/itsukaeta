@@ -305,6 +305,52 @@ test('写真を追加し、写真込みで書き出して読み込む', async ({
   await expect(page.getByText('写真1件に置き換えました。')).toBeVisible();
 });
 
+test('登録と一緒に写真を付け、保証期間をボタンで選ぶ', async ({ page }) => {
+  const pick = async (kind: string, files: { name: string; mimeType: string; buffer: Buffer }[]) => {
+    await page.getByRole('button', { name: '写真を追加' }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('dialog').getByRole('radio', { name: kind }).check();
+    await page.getByRole('button', { name: '写真を選ぶ' }).click();
+    await (await chooser).setFiles(files);
+  };
+  await nav(page, '登録');
+  const buffer = await receipt(page);
+  const jpg = { name: 'a.jpg', mimeType: 'image/jpeg', buffer };
+  await pick('レシート', [jpg, { name: 'x.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('壊れた画像') }]);
+  await expect(page.getByText('1枚は追加しました。この画像は読み込めませんでした。')).toBeVisible({ timeout: 15_000 });
+  await pick('保証書', [jpg, jpg]);
+  await expect(page.getByText('3枚', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: '保証書を外す' }).first().click();
+  await page.getByRole('button', { name: '外す', exact: true }).click();
+  await expect(page.getByText('2枚', { exact: true })).toBeVisible();
+
+  // 写真だけでも、戻るときに確かめ、種類を切り替えても残る
+  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: '入力を続ける' }).click();
+  await page.getByRole('radio', { name: 'くり返すこと', exact: true }).check();
+  await expect(page.getByRole('button', { name: '写真を追加' })).toHaveCount(0);
+  await page.getByRole('radio', { name: '買ったもの', exact: true }).check();
+  await expect(page.getByText('2枚', { exact: true })).toBeVisible();
+
+  await page.getByLabel('名前').fill('冷蔵庫');
+  await page.getByLabel('か月', { exact: true }).fill('6');
+  await page.getByRole('button', { name: '5年', exact: true }).click();
+  await expect(page.getByLabel('年', { exact: true })).toHaveValue('5');
+  await expect(page.getByLabel('か月', { exact: true })).toHaveValue('');
+  await expect(page.getByRole('button', { name: '5年', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('保証は 2031年12月27日 まで')).toBeVisible();
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByRole('heading', { name: '冷蔵庫' })).toBeVisible();
+  await expect(page.getByText('2枚', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: '保証書' }).click();
+  const img = page.getByRole('img', { name: '保証書の写真' });
+  await expect.poll(() => img.evaluate((e: HTMLImageElement) => e.naturalWidth)).toBe(1800);
+  // 編集画面には写真の欄を出さない（詳細で足せる）
+  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: '編集' }).click();
+  await expect(page.getByRole('button', { name: '写真を追加' })).toHaveCount(0);
+});
+
 test('共有画面を開けなかったら、もう一度押してもらう', async ({ page }) => {
   await load(page, serialize(sample()));
   await page.getByRole('button', { name: '追加する' }).click();

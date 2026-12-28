@@ -50,6 +50,30 @@ describe('記録と取り消し', () => {
   });
 });
 
+describe('写真つきの登録', () => {
+  it('家電と写真をまとめて保存する', async () => {
+    await savePurchase(db, purchase('p'), [
+      { photo: photo('a', 'p'), image: jpeg(5000, 1) },
+      { photo: photo('b', 'p', { kind: 'warranty' }), image: jpeg(6000, 2) },
+    ]);
+    expect((await stored()).photos.map((p) => p.id)).toEqual(['a', 'b']);
+    expect(await loadImage(db, 'b')).toEqual(jpeg(6000, 2));
+  });
+  it('写真を保存できなければ、家電も残さない', async () => {
+    await savePurchase(db, purchase('p'), [{ photo: photo('a', 'p'), image: jpeg(5000, 1) }]);
+    await expect(
+      savePurchase(db, purchase('q'), [
+        { photo: photo('b', 'q'), image: jpeg(10, 1) },
+        { photo: photo('a', 'q'), image: jpeg(10, 1) },
+      ]),
+    ).rejects.toThrow();
+    const d = await stored();
+    expect(d.purchases.map((p) => p.id)).toEqual(['p']);
+    expect(d.photos.map((p) => p.id)).toEqual(['a']);
+    expect(await loadImage(db, 'b')).toBeUndefined();
+  });
+});
+
 describe('削除', () => {
   it('家電を消しても、ひも付いた作業と記録は残る', async () => {
     await restore(db, file(sample()), 'replace');

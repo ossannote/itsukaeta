@@ -55,8 +55,14 @@ export async function loadAll(db: DB): Promise<Data & { lastBackupOn: Day | null
 
 export const setLastBackup = (db: DB, day: Day) => db.put('meta', day, 'lastBackupOn');
 
-export async function savePurchase(db: DB, purchase: Purchase): Promise<void> {
-  await db.put('purchases', purchase);
+/** 家電を保存する。登録と同時に選んだ写真も、まとめて保存する（片方だけ残ることはない） */
+export async function savePurchase(db: DB, purchase: Purchase, photos: { photo: Photo; image: ArrayBuffer }[] = []): Promise<void> {
+  const tx = db.transaction(['purchases', 'photos', 'images'], 'readwrite');
+  await Promise.all([
+    tx.objectStore('purchases').put(purchase),
+    ...photos.flatMap(({ photo, image }) => [tx.objectStore('photos').add(photo), tx.objectStore('images').add(image, photo.id)]),
+    tx.done,
+  ]);
 }
 
 /** 家電と写真を消す。ひも付いた作業は残し、ひも付けだけを外す */
