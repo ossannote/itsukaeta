@@ -1,0 +1,143 @@
+import { addDays, addMonths, daysBetween, warrantyEnd, wholeMonths, type Day } from './date';
+
+export type Warranty =
+  | { kind: 'none' }
+  | { kind: 'period'; years: number; months: number }
+  | { kind: 'until'; until: Day };
+
+export interface Purchase {
+  id: string;
+  name: string;
+  purchasedOn: Day;
+  warranty: Warranty;
+  maker: string;
+  model: string;
+  shop: string;
+  manualUrl: string;
+  memo: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type Unit = 'day' | 'week' | 'month';
+export type Cycle = { n: number; unit: Unit } | null;
+
+export interface Task {
+  id: string;
+  name: string;
+  cycle: Cycle;
+  memo: string;
+  /** ひも付け先の「買ったもの」。なければ null */
+  purchaseId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** 作業を1回行った記録。同じ作業は1日1件 */
+export interface Log {
+  id: string;
+  taskId: string;
+  doneOn: Day;
+  createdAt: number;
+}
+
+export interface Data {
+  purchases: Purchase[];
+  tasks: Task[];
+  logs: Log[];
+}
+
+export const LIMITS = { years: 99, months: 1188, cycle: 9999, name: 100, text: 200, url: 2000, memo: 5000 };
+
+export function warrantyUntil(p: Pick<Purchase, 'purchasedOn' | 'warranty'>): Day | null {
+  const w = p.warranty;
+  if (w.kind === 'until') return w.until;
+  if (w.kind === 'period') return warrantyEnd(p.purchasedOn, w.years * 12 + w.months);
+  return null;
+}
+
+/** 次の予定は、予定日ではなく実際に行った日から数える */
+export function nextDue(lastOn: Day, cycle: Cycle): Day | null {
+  if (!cycle) return null;
+  if (cycle.unit === 'month') return addMonths(lastOn, cycle.n);
+  return addDays(lastOn, cycle.unit === 'week' ? cycle.n * 7 : cycle.n);
+}
+
+export function cycleText(cycle: Cycle): string {
+  if (!cycle) return '周期なし';
+  return `${cycle.n}${{ day: '日', week: '週', month: 'か月' }[cycle.unit]}ごと`;
+}
+
+/** 作業の記録を新しい順に返す */
+export function logsOf(logs: Log[], taskId: string): Log[] {
+  return logs.filter((l) => l.taskId === taskId).sort((a, b) => (a.doneOn < b.doneOn ? 1 : -1));
+}
+
+export interface Remaining {
+  state: 'over' | 'today' | 'ahead';
+  lead: string;
+  main: string;
+  tail: string;
+}
+
+/** 期限までの残り。1年以上先は年と月で表す */
+export function remaining(due: Day, now: Day): Remaining {
+  const n = daysBetween(now, due);
+  if (n < 0) return { state: 'over', lead: '', main: `${-n}日`, tail: '過ぎています' };
+  if (n === 0) return { state: 'today', lead: '', main: '今日', tail: '' };
+  if (n < 366) return { state: 'ahead', lead: 'あと', main: `${n}日`, tail: '' };
+  const months = wholeMonths(now, due);
+  const y = Math.floor(months / 12);
+  const m = months % 12;
+  return { state: 'ahead', lead: 'あと', main: `${y}年${m ? `${m}か月` : ''}`, tail: '' };
+}
+
+export const remainingText = (r: Remaining) => r.lead + r.main + r.tail;
+
+export type DueRow =
+  | { kind: 'warranty'; key: string; due: Day; purchase: Purchase }
+  | { kind: 'task'; key: string; due: Day; task: Task; lastOn: Day };
+
+export interface FreeRow {
+  task: Task;
+  lastOn: Day;
+}
+
+/** 「そろそろ」に出すもの。保証は最終日の翌日から出さない */
+export function soon(data: Data, now: Day): { due: DueRow[]; free: FreeRow[] } {
+  const due: DueRow[] = [];
+  const free: FreeRow[] = [];
+  for (const purchase of data.purchases) {
+    const until = warrantyUntil(purchase);
+    if (until && until >= now) due.push({ kind: 'warranty', key: `w-${purchase.id}`, due: until, purchase });
+  }
+  for (const task of data.tasks) {
+    const lastOn = logsOf(data.logs, task.id)[0]?.doneOn;
+    if (!lastOn) continue;
+    const next = nextDue(lastOn, task.cycle);
+    if (next) due.push({ kind: 'task', key: `t-${task.id}`, due: next, task, lastOn });
+    else free.push({ task, lastOn });
+  }
+  const name = (r: DueRow) => (r.kind === 'task' ? r.task.name : r.purchase.name);
+  due.sort((a, b) => (a.due === b.due ? name(a).localeCompare(name(b), 'ja') : a.due < b.due ? -1 : 1));
+  free.sort((a, b) =>
+    a.lastOn === b.lastOn ? a.task.name.localeCompare(b.task.name, 'ja') : a.lastOn < b.lastOn ? -1 : 1,
+  );
+  return { due, free };
+}
+
+/** 説明書のURL。http と https だけを許す。不正なら null */
+export function normalizeUrl(input: string): string | null {
+  const text = input.trim();
+  if (!text) return '';
+  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}`;
+  try {
+    const url = new URL(candidate);
+    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || candidate.length > LIMITS.url) return null;
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+export const BACKUP_NOTICE_DAYS = 30;

@@ -1,0 +1,183 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { serialize } from '../src/lib/backup';
+import { sample } from '../tests/fixtures';
+
+// 日本時間では 12/28 の朝、ロサンゼルスでは 12/27 の夕方
+const NOW = new Date('2026-12-28T00:30:00Z');
+
+test.beforeEach(async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  (page as any).errors = errors;
+  await page.clock.setFixedTime(NOW);
+  await page.goto('./');
+});
+test.afterEach(({ page }) => expect((page as any).errors).toEqual([]));
+
+const nav = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name }).click();
+const row = (page: Page, name: string) => page.getByRole('listitem').filter({ hasText: name });
+
+async function addTask(page: Page, name: string, lastOn: string, unit: string, n?: string) {
+  await nav(page, '登録');
+  await page.getByRole('radio', { name: 'くり返すこと', exact: true }).check();
+  await page.getByLabel('名前').fill(name);
+  await page.getByLabel('前回の日付').fill(lastOn);
+  await page.getByRole('radio', { name: unit, exact: true }).check();
+  if (n) await page.getByLabel(/^何/).fill(n);
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+}
+async function load(page: Page, text: string) {
+  await nav(page, '設定');
+  await page.getByLabel('読み込むファイル').setInputFiles({ name: 'itsukaeta-2026-12-28.json', mimeType: 'application/json', buffer: Buffer.from(text) });
+}
+
+test('買ったものを登録、編集、削除する', async ({ page }) => {
+  await nav(page, '登録');
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByText('名前を入れてください。')).toBeVisible();
+  await page.getByLabel('名前').fill('炊飯器');
+  await page.getByLabel('購入日').fill('2026-01-20');
+  await page.getByLabel('年', { exact: true }).fill('１');
+  await expect(page.getByText('保証は 2027年1月19日 まで')).toBeVisible();
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByText('あと22日')).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+  await nav(page, 'そろそろ');
+  await expect(row(page, '炊飯器の保証')).toContainText('あと22日');
+
+  await row(page, '炊飯器の保証').getByRole('link').click();
+  await page.getByRole('button', { name: '編集' }).click();
+  await page.getByLabel('型番').fill('RC-100X');
+  await page.getByRole('radio', { name: '期限日', exact: true }).check();
+  await page.getByLabel('保証の最終日').fill('2026-12-27');
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByText('終了しています')).toBeVisible();
+  await expect(page.getByText('RC-100X')).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+  await nav(page, 'そろそろ');
+  await expect(page.getByText('期限のあるものはありません。')).toBeVisible();
+  await nav(page, '買ったもの');
+  await expect(page.getByRole('heading', { name: '保証が切れたもの' })).toBeVisible();
+
+  await row(page, '炊飯器').getByRole('link').click();
+  await page.getByRole('button', { name: '編集' }).click();
+  await page.getByRole('button', { name: '削除する' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '削除する' }).click();
+  await expect(page.getByText('0件')).toBeVisible();
+});
+
+test('「今日やった」を1タップで記録し、取り消せる', async ({ page }) => {
+  await addTask(page, 'フィルター掃除', '2026-12-11', '週', '2');
+  await nav(page, 'そろそろ');
+  await expect(row(page, 'フィルター掃除')).toContainText('3日過ぎています');
+  await page.getByRole('button', { name: 'フィルター掃除を今日やった' }).click();
+  await expect(row(page, 'フィルター掃除')).toContainText('あと14日');
+  await page.getByRole('button', { name: '取り消す' }).click();
+  await expect(row(page, 'フィルター掃除')).toContainText('3日過ぎています');
+
+  await page.getByRole('button', { name: 'フィルター掃除を今日やった' }).click();
+  await page.getByRole('button', { name: '別の日付にする' }).click();
+  await page.getByRole('dialog').getByLabel('日付').fill('2026-12-29');
+  await page.getByRole('button', { name: '記録する' }).click();
+  await expect(page.getByText('未来の日付は記録できません。')).toBeVisible();
+  await page.getByRole('dialog').getByLabel('日付').fill('2026-12-26');
+  await page.getByRole('button', { name: '記録する' }).click();
+  await expect(row(page, 'フィルター掃除')).toContainText('あと12日');
+});
+
+test('周期なしは別枠に出る', async ({ page }) => {
+  await addTask(page, '除草剤', '2026-09-24', 'なし');
+  await nav(page, 'そろそろ');
+  await expect(page.getByRole('heading', { name: '周期なし' })).toBeVisible();
+  await expect(row(page, '除草剤')).toContainText('前回から95日');
+});
+
+test('入力の途中で戻るときは確かめる', async ({ page }) => {
+  await nav(page, '登録');
+  await page.getByLabel('名前').fill('途中');
+  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: '入力を続ける' }).click();
+  await expect(page.getByLabel('名前')).toHaveValue('途中');
+  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: '保存せず戻る' }).click();
+  await expect(page.getByRole('heading', { name: 'いつかえた' })).toBeVisible();
+});
+
+test('読み込み、書き出し、置き換えで内容が一致する', async ({ page }) => {
+  await load(page, '{"app":"itsukaeta","format":99}');
+  await expect(page.getByText('新しい版のアプリで書き出されたファイルです')).toBeVisible();
+
+  await load(page, serialize(sample()));
+  await expect(page.getByRole('row', { name: /記録/ })).toContainText('5件');
+  await page.getByRole('button', { name: '追加する' }).click();
+  await expect(page.getByText('買ったもの3件、くり返すこと4件、記録5件を追加しました。')).toBeVisible();
+
+  await nav(page, '設定');
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: '書き出す' }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('itsukaeta-2026-12-28.json');
+  const text = readFileSync(await saved.path(), 'utf8');
+  expect(JSON.parse(text).data).toEqual(sample());
+  await expect(page.getByText('（2026年12月28日）')).toBeVisible();
+
+  await load(page, text);
+  await page.getByRole('radio', { name: /^置き換え/ }).check();
+  await page.getByRole('button', { name: '置き換える' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '置き換える' }).click();
+  await expect(page.getByText('に置き換えました。')).toBeVisible();
+});
+
+test('オフラインで開け、他アプリのキャッシュを消さない', async ({ page, context, browserName }) => {
+  test.skip(browserName === 'webkit', 'Playwright の WebKit はオフラインの再読み込みを再現できない');
+  await page.evaluate(async () => {
+    await caches.open('workbox-precache-v2-http://localhost:4173/mf-csv-viewer/');
+    await caches.open('itsukaeta-preview-old');
+    await navigator.serviceWorker.ready;
+  });
+  const reg = await page.evaluate(async () => (await navigator.serviceWorker.ready).scope);
+  expect(new URL(reg).pathname).toBe('/itsukaeta/');
+  await addTask(page, '歯ブラシ', '2026-11-28', '月', '1');
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.goto('./');
+  await expect(row(page, '歯ブラシ')).toContainText('今日');
+  const names = await page.evaluate(() => caches.keys());
+  expect(names).toContain('workbox-precache-v2-http://localhost:4173/mf-csv-viewer/');
+  expect(names).toContain('itsukaeta-preview-old');
+  expect(names.filter((n) => n.startsWith('itsukaeta-app-'))).toHaveLength(1);
+});
+
+test('外部に通信せず、押す部分と文字の大きさを守る', async ({ page }) => {
+  const outside: string[] = [];
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.protocol.startsWith('http') && !u.pathname.startsWith('/itsukaeta/')) outside.push(r.url());
+  });
+  await load(page, serialize(sample()));
+  await page.getByRole('button', { name: '追加する' }).click();
+  for (const path of ['', 'things', 'add', 'add/task', 'settings', 'purchase/p1', 'purchase/p1/edit', 'task/t1', 'licenses']) {
+    await page.goto(`./#/${path}`);
+    await page.waitForTimeout(100);
+    const bad = await page.evaluate(() => {
+      const out: string[] = [];
+      if (document.documentElement.scrollWidth > innerWidth) out.push('横にはみ出しています');
+      for (const el of document.querySelectorAll<HTMLElement>('button, a, summary, select, .segments label, .choices label')) {
+        const r = el.getBoundingClientRect();
+        if (r.width && (r.height < 44 || r.width < 44)) out.push(`小さい ${el.textContent} ${r.width}x${r.height}`);
+      }
+      for (const el of document.querySelectorAll<HTMLElement>('body *')) {
+        const own = [...el.childNodes].some((c) => c.nodeType === 3 && c.textContent!.trim());
+        if (own && parseFloat(getComputedStyle(el).fontSize) < 13) out.push(`文字が小さい ${el.textContent}`);
+      }
+      return out;
+    });
+    expect(bad, path).toEqual([]);
+  }
+  expect(outside).toEqual([]);
+});

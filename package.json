@@ -1,0 +1,33 @@
+{
+  "name": "itsukaeta",
+  "version": "0.1.0",
+  "private": true,
+  "description": "家電の保証と交換日の記録",
+  "license": "MIT",
+  "author": "ossannote",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test",
+    "e2e": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "idb": "8.0.4",
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.20.8",
+    "fake-indexeddb": "6.2.9",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}
