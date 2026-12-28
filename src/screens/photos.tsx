@@ -1,9 +1,10 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { formatLong, today } from '../lib/date';
 import { addPhoto, deletePhoto, loadImage, setPhotoKind } from '../lib/db';
 import { shrink } from '../lib/image';
-import { PHOTO_KINDS, photoKindText, type PhotoKind } from '../lib/model';
+import { PHOTO_KINDS, photoKindText, type Photo, type PhotoKind } from '../lib/model';
 import { back, go } from '../lib/router';
 import { messageOf, requestPersistence } from '../lib/store';
 import { Dialog, Section, Segments, TopBar } from '../ui';
@@ -26,41 +27,51 @@ function Thumb({ id, thumb, text }: { id: string; thumb: ArrayBuffer; text: stri
   );
 }
 
-export function PhotoSection({ purchaseId }: { purchaseId: string }) {
-  const { data, store, notify } = useApp();
+/** 縮小を終えて、保存を待つ写真 */
+export interface ReadyPhoto {
+  photo: Omit<Photo, 'purchaseId'>;
+  image: ArrayBuffer;
+}
+
+/** 写真の並びと「写真を追加」。選んだ写真は縮小してから、1枚ずつ add に渡す */
+function PhotoPicker(p: {
+  count: number;
+  progress: string;
+  setProgress: (text: string) => void;
+  add: (ready: ReadyPhoto) => void | Promise<void>;
+  onDone?: (count: number) => void;
+  /** 途中で失敗したとき、そこまでに受け取った枚数を伝える言葉 */
+  partial: (count: number) => string;
+  children: ComponentChildren;
+}) {
+  const { notify } = useApp();
   const [asking, setAsking] = useState(false);
   const [kind, setKind] = useState<PhotoKind>('receipt');
-  const [progress, setProgress] = useState('');
   const input = useRef<HTMLInputElement>(null);
-  const photos = data.photos.filter((p) => p.purchaseId === purchaseId);
 
   async function add(files: File[]) {
     if (!files.length) return;
     let done = 0;
     try {
       for (const file of files) {
-        setProgress(`写真を保存しています（${done + 1}/${files.length}）…`);
+        p.setProgress(`写真を準備しています（${done + 1}/${files.length}）…`);
         const { image, thumb, width, height } = await shrink(file);
-        const photo = { id: crypto.randomUUID(), purchaseId, kind, width, height, bytes: image.byteLength, thumb, createdAt: Date.now() };
-        await store.run((db) => addPhoto(db, photo, image));
+        await p.add({ photo: { id: crypto.randomUUID(), kind, width, height, bytes: image.byteLength, thumb, createdAt: Date.now() }, image });
         done++;
       }
-      notify(`写真を${done}枚保存しました。`);
-      void requestPersistence();
+      p.onDone?.(done);
     } catch (e) {
-      notify(`${done ? `${done}枚は保存しました。` : ''}${messageOf(e)}`);
+      notify(`${done ? p.partial(done) : ''}${messageOf(e)}`);
     } finally {
-      setProgress('');
+      p.setProgress('');
     }
   }
 
   return (
-    <Section title="写真" count={`${photos.length}枚`}>
+    <Section title="写真" count={`${p.count}枚`}>
       <div class="thumbs">
-        {photos.map((p) => (
-          <Thumb key={p.id} id={p.id} thumb={p.thumb} text={photoKindText(p.kind)} />
-        ))}
-        <button class="thumb add" type="button" disabled={!!progress} onClick={() => setAsking(true)}>
+        {p.children}
+        <button class="thumb add" type="button" disabled={!!p.progress} onClick={() => setAsking(true)}>
           <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M16 4v24M4 16h24" />
           </svg>
@@ -68,7 +79,7 @@ export function PhotoSection({ purchaseId }: { purchaseId: string }) {
         </button>
       </div>
       <p class="hint" role="status">
-        {progress}
+        {p.progress}
       </p>
       <input
         ref={input}
@@ -98,6 +109,79 @@ export function PhotoSection({ purchaseId }: { purchaseId: string }) {
         </Dialog>
       )}
     </Section>
+  );
+}
+
+/** 詳細の写真。選んだらすぐ保存する */
+export function PhotoSection({ purchaseId }: { purchaseId: string }) {
+  const { data, store, notify } = useApp();
+  const [progress, setProgress] = useState('');
+  const photos = data.photos.filter((p) => p.purchaseId === purchaseId);
+  return (
+    <PhotoPicker
+      count={photos.length}
+      progress={progress}
+      setProgress={setProgress}
+      add={({ photo, image }) => store.run((db) => addPhoto(db, { ...photo, purchaseId }, image))}
+      onDone={(n) => {
+        notify(`写真を${n}枚保存しました。`);
+        void requestPersistence();
+      }}
+      partial={(n) => `${n}枚は保存しました。`}
+    >
+      {photos.map((p) => (
+        <Thumb key={p.id} id={p.id} thumb={p.thumb} text={photoKindText(p.kind)} />
+      ))}
+    </PhotoPicker>
+  );
+}
+
+/** 登録の途中で選んだ写真。登録を保存するまで、端末には保存しない */
+export interface PhotoDraft {
+  items: ReadyPhoto[];
+  add: (ready: ReadyPhoto) => void;
+  remove: (id: string) => void;
+  progress: string;
+  setProgress: (text: string) => void;
+}
+
+export function usePhotoDraft(): PhotoDraft {
+  const [items, setItems] = useState<ReadyPhoto[]>([]);
+  const [progress, setProgress] = useState('');
+  return {
+    items,
+    add: (ready) => setItems((list) => [...list, ready]),
+    remove: (id) => setItems((list) => list.filter((x) => x.photo.id !== id)),
+    progress,
+    setProgress,
+  };
+}
+
+function DraftThumb({ id, thumb, text, onRemove }: { id: string; thumb: ArrayBuffer; text: string; onRemove: () => void }) {
+  const url = useImageUrl(id, thumb);
+  return (
+    <button class="thumb" type="button" onClick={onRemove}>
+      <img src={url} alt="" width={320} height={320} />
+      <span>{text}を外す</span>
+    </button>
+  );
+}
+
+export function PhotoDraftSection({ draft }: { draft: PhotoDraft }) {
+  const [asking, setAsking] = useState<string | null>(null);
+  return (
+    <>
+      <PhotoPicker count={draft.items.length} progress={draft.progress} setProgress={draft.setProgress} add={draft.add} partial={(n) => `${n}枚は追加しました。`}>
+        {draft.items.map(({ photo }) => (
+          <DraftThumb key={photo.id} id={photo.id} thumb={photo.thumb} text={photoKindText(photo.kind)} onRemove={() => setAsking(photo.id)} />
+        ))}
+      </PhotoPicker>
+      {asking && (
+        <Dialog title="写真を外しますか？" ok="外す" danger onOk={() => (draft.remove(asking), setAsking(null))} onCancel={() => setAsking(null)}>
+          <p>この登録に付けるのをやめます。</p>
+        </Dialog>
+      )}
+    </>
   );
 }
 

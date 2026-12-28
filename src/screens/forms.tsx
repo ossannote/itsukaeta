@@ -8,6 +8,7 @@ import { back, replace, useLeaveGuard } from '../lib/router';
 import { messageOf, requestPersistence } from '../lib/store';
 import { Dialog, Field, Segments, TextArea, TopBar } from '../ui';
 import { Missing } from './detail';
+import { PhotoDraftSection, usePhotoDraft, type PhotoDraft } from './photos';
 
 type Errors = Record<string, string | undefined>;
 
@@ -21,7 +22,7 @@ type Inputs = Record<string, string>;
 /** 登録の種類を切り替えても入力が残るよう、フォームの外で預かる */
 interface Draft {
   values: Inputs;
-  /** もう一方の種類にだけある項目が入力されている */
+  /** 写真か、もう一方の種類にだけある項目が入力されている */
   otherDirty: boolean;
   keep: (values: Inputs, first: Inputs) => void;
 }
@@ -41,10 +42,11 @@ function useInputs<T extends Inputs>(initial: T, draft?: Draft) {
 export function AddScreen({ kind, purchaseId }: { kind: 'purchase' | 'task'; purchaseId?: string }) {
   const [tab, setTab] = useState(kind);
   const kept = useRef<Partial<Record<typeof kind, { values: Inputs; dirty: boolean }>>>({});
+  const photos = usePhotoDraft();
   const other = kept.current[tab === 'purchase' ? 'task' : 'purchase'];
   const draft: Draft = {
     values: { ...kept.current[tab]?.values, ...(other && Object.fromEntries(SHARED.map((k) => [k, other.values[k]!]))) },
-    otherDirty: !!other?.dirty,
+    otherDirty: !!other?.dirty || photos.items.length > 0 || !!photos.progress,
     keep: (values, first) => {
       kept.current[tab] = { values, dirty: Object.keys(first).some((k) => !SHARED.includes(k) && values[k] !== first[k]) };
     },
@@ -61,7 +63,7 @@ export function AddScreen({ kind, purchaseId }: { kind: 'purchase' | 'task'; pur
       onValue={setTab}
     />
   );
-  return tab === 'purchase' ? <PurchaseForm top={pick} draft={draft} /> : <TaskForm top={pick} draft={draft} purchaseId={purchaseId} />;
+  return tab === 'purchase' ? <PurchaseForm top={pick} draft={draft} photoDraft={photos} /> : <TaskForm top={pick} draft={draft} purchaseId={purchaseId} />;
 }
 
 export function PurchaseEdit({ id }: { id: string }) {
@@ -83,6 +85,8 @@ function FormFrame(p: {
   dirty: boolean;
   submit: () => Promise<void>;
   remove?: { text: string; run: () => Promise<void> };
+  /** 入力欄の下に置くもの。中の操作で保存が走らないよう、form の外に出す */
+  after?: ComponentChildren;
   children: ComponentChildren;
 }) {
   const { notify } = useApp();
@@ -120,6 +124,7 @@ function FormFrame(p: {
         >
           {p.children}
         </form>
+        {p.after}
         {p.remove && (
           <button class="btn danger wide" type="button" onClick={() => setAsk('delete')}>
             削除する
@@ -145,7 +150,10 @@ function FormFrame(p: {
   );
 }
 
-function PurchaseForm({ purchase, top, draft }: { purchase?: Purchase; top?: ComponentChildren; draft?: Draft }) {
+/** 1回押すだけで入れられる保証の年数 */
+const PRESET_YEARS = [1, 3, 5, 10];
+
+function PurchaseForm({ purchase, top, draft, photoDraft }: { purchase?: Purchase; top?: ComponentChildren; draft?: Draft; photoDraft?: PhotoDraft }) {
   const { data, store, notify } = useApp();
   const w = purchase?.warranty;
   const initial = {
@@ -193,6 +201,7 @@ function PurchaseForm({ purchase, top, draft }: { purchase?: Purchase; top?: Com
     };
     setErrors(found);
     if (Object.values(found).some(Boolean) || typeof warranty === 'string' || url === null) return;
+    if (photoDraft?.progress) return notify('写真を準備しています。終わってから、もう一度保存してください。');
     const now = Date.now();
     const item: Purchase = {
       id: purchase?.id ?? crypto.randomUUID(),
@@ -207,7 +216,7 @@ function PurchaseForm({ purchase, top, draft }: { purchase?: Purchase; top?: Com
       createdAt: purchase?.createdAt ?? now,
       updatedAt: now,
     };
-    await store.run((db) => savePurchase(db, item));
+    await store.run((db) => savePurchase(db, item, photoDraft?.items.map(({ photo, image }) => ({ photo: { ...photo, purchaseId: item.id }, image }))));
     void requestPersistence();
     notify('保存しました。', true);
     purchase ? back() : replace(`purchase/${item.id}`);
@@ -231,6 +240,7 @@ function PurchaseForm({ purchase, top, draft }: { purchase?: Purchase; top?: Com
           },
         }
       }
+      after={photoDraft && <PhotoDraftSection draft={photoDraft} />}
     >
       <Field label="名前" required maxLength={LIMITS.name} value={f.name} onValue={set('name')} error={errors.name} autocomplete="off" />
       <Field label="購入日" required type="date" value={f.purchasedOn} onValue={set('purchasedOn')} error={errors.purchasedOn} />
@@ -246,10 +256,25 @@ function PurchaseForm({ purchase, top, draft }: { purchase?: Purchase; top?: Com
           onValue={set('kind')}
         />
         {f.kind === 'period' && (
-          <div class="pair">
-            <Field label="年" inputMode="numeric" maxLength={3} value={f.years} onValue={set('years')} placeholder="0" />
-            <Field label="か月" inputMode="numeric" maxLength={4} value={f.months} onValue={set('months')} placeholder="0" />
-          </div>
+          <>
+            <div class="presets" role="group" aria-label="よくある保証期間">
+              {PRESET_YEARS.map((n) => (
+                <button
+                  key={n}
+                  class="btn"
+                  type="button"
+                  aria-pressed={typeof warranty !== 'string' && warranty.kind === 'period' && warranty.years === n && !warranty.months}
+                  onClick={() => (set('years')(String(n)), set('months')(''))}
+                >
+                  {n}年
+                </button>
+              ))}
+            </div>
+            <div class="pair">
+              <Field label="年" inputMode="numeric" maxLength={3} value={f.years} onValue={set('years')} placeholder="0" />
+              <Field label="か月" inputMode="numeric" maxLength={4} value={f.months} onValue={set('months')} placeholder="0" />
+            </div>
+          </>
         )}
         {f.kind === 'until' && <Field label="保証の最終日" type="date" value={f.until} onValue={set('until')} />}
         {errors.warranty && (
