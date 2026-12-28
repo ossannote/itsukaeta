@@ -40,13 +40,13 @@ describe('記録と取り消し', () => {
     await putLog(db, log('a', 't', '2026-12-27'));
     expect((await stored()).logs).toEqual([log('a', 't', '2026-12-27')]);
   });
-  it('編集で前回の日付を、ひとつ前の記録より前にはできない', async () => {
-    await createTask(db, task('t'), log('a', 't', '2026-12-01'));
-    await putLog(db, log('b', 't', '2026-12-20'));
-    await expect(updateTask(db, task('t', { name: '変更' }), '2026-12-01')).rejects.toThrow('ひとつ前の記録');
-    expect((await stored()).tasks[0]!.name).toBe('作業t');
-    await updateTask(db, task('t', { name: '変更' }), '2026-12-10');
-    expect((await stored()).logs.map((l) => l.doneOn)).toEqual(['2026-12-01', '2026-12-10']);
+  it('作業を編集しても、記録は変わらない', async () => {
+    await restore(db, file(sample()), 'replace');
+    const before = await stored();
+    await updateTask(db, { ...before.tasks[0]!, name: '変更', cycle: { n: 9, unit: 'day' } });
+    const after = await stored();
+    expect(after.tasks[0]!.name).toBe('変更');
+    expect(after.logs).toEqual(before.logs);
   });
 });
 
