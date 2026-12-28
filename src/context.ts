@@ -18,7 +18,8 @@ export interface Ctx {
   doneOn: (task: Task) => void;
   /** 記録の日付を直す、または消す */
   editLog: (task: Task, log: Log) => void;
-  notify: (text: string) => void;
+  /** carry は、このあと画面を移るとき。移った先でも知らせを残す */
+  notify: (text: string, carry?: boolean) => void;
   pending: Pending | null;
   setPending: (p: Pending | null) => void;
 }

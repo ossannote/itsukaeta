@@ -177,7 +177,7 @@ export function PhotoScreen({ id }: { id: string }) {
             setAsk(false);
             back();
             store.run((db) => deletePhoto(db, id)).then(
-              () => notify('写真を削除しました。'),
+              () => notify('写真を削除しました。', true),
               (e) => notify(messageOf(e)),
             );
           }}

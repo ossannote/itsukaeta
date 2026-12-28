@@ -14,7 +14,7 @@ import { SoonScreen } from './screens/soon';
 import { ThingsScreen } from './screens/things';
 import { Dialog, Field } from './ui';
 
-type Toast = { text: string; log?: Log; task?: Task };
+type Toast = { text: string; carry?: boolean; log?: Log; task?: Task };
 
 export function App({ store }: { store: Store }) {
   const [data, setData] = useState(store.snapshot);
@@ -29,17 +29,9 @@ export function App({ store }: { store: Store }) {
   useEffect(() => store.subscribe(() => setData(store.snapshot)), [store]);
   useEffect(() => watchUpdate((apply) => setUpdate(() => apply)), []);
 
-  // 画面を移ったら帯を片づける。ただし保存直後の知らせは、移った先で見せる
-  const keep = useRef(false);
-  useEffect(() => {
-    if (!keep.current) setToast(null);
-    keep.current = false;
-  }, [path]);
-  const notify = useCallback((text: string) => {
-    keep.current = true;
-    setToast({ text });
-    setTimeout(() => (keep.current = false), 300);
-  }, []);
+  // 画面を移ったら帯を片づける。移る操作の結果を伝える知らせ（carry）だけは、移った先で見せる
+  useEffect(() => setToast((t) => (t?.carry ? { ...t, carry: false } : null)), [path]);
+  const notify = useCallback((text: string, carry = false) => setToast({ text, carry }), []);
   // 取り消しのない知らせは、しばらくしたら自分で消える
   useEffect(() => {
     if (!toast || toast.log) return;

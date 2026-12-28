@@ -213,7 +213,7 @@ export function ImportScreen() {
     try {
       const done = await store.run((db) => restore(db, backup, mode));
       const text = count.map(([label, key]) => `${label}${done[key].length}件`).join('、');
-      notify(mode === 'add' ? `${text}を追加しました。` : `${text}に置き換えました。`);
+      notify(mode === 'add' ? `${text}を追加しました。` : `${text}に置き換えました。`, true);
       setPending(null);
       replace('');
     } catch (e) {

@@ -180,7 +180,7 @@ function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentC
     };
     await store.run((db) => savePurchase(db, item));
     void requestPersistence();
-    notify('保存しました。');
+    notify('保存しました。', true);
     purchase ? back() : replace(`purchase/${item.id}`);
   }
 
@@ -197,7 +197,7 @@ function PurchaseForm({ purchase, top }: { purchase?: Purchase; top?: ComponentC
           text: `「${purchase.name}」を削除します。${photos ? `写真${photos}枚も消えます。` : ''}${linked ? `ひも付いた作業${linked}件は残ります。` : ''}元に戻せません。`,
           run: async () => {
             await store.run((db) => deletePurchase(db, purchase.id));
-            notify('削除しました。');
+            notify('削除しました。', true);
             replace('things');
           },
         }
@@ -305,7 +305,7 @@ function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChild
         : createTask(db, item, { id: crypto.randomUUID(), taskId: item.id, doneOn: f.lastOn, createdAt: now }),
     );
     void requestPersistence();
-    notify('保存しました。');
+    notify('保存しました。', true);
     task ? back() : replace(`task/${item.id}`);
   }
 
@@ -320,7 +320,7 @@ function TaskForm({ task, top, purchaseId }: { task?: Task; top?: ComponentChild
           text: `「${task.name}」とその記録をすべて削除します。元に戻せません。`,
           run: async () => {
             await store.run((db) => deleteTask(db, task.id));
-            notify('削除しました。');
+            notify('削除しました。', true);
             replace('');
           },
         }

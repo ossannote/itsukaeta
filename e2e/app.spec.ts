@@ -133,6 +133,24 @@ test('読み込み、書き出し、置き換えで内容が一致する', async
   await expect(page.getByText('に置き換えました。')).toBeVisible();
 });
 
+test('描画が遅い端末でも、保存の知らせが移った先に出る', async ({ page }) => {
+  await nav(page, '登録');
+  await page.getByLabel('名前').fill('ポット');
+  // 描画後の処理だけを遅らせ、ほかのタイマーより後になるようにする
+  await page.evaluate(() => {
+    const later = window.setTimeout.bind(window);
+    window.requestAnimationFrame = (f) => later(() => f(performance.now()), 500);
+    window.cancelAnimationFrame = (n) => clearTimeout(n);
+    window.setTimeout = ((f: () => void, ms = 0) => later(f, ms <= 100 ? 500 : ms)) as typeof window.setTimeout;
+  });
+  await page.getByRole('button', { name: '保存する' }).click();
+  await page.waitForTimeout(1500);
+  await expect(page.getByText('保存しました。')).toBeVisible();
+  // 次に移ったら片づく
+  await page.getByRole('button', { name: '編集' }).click();
+  await expect(page.getByText('保存しました。')).toBeHidden();
+});
+
 /** 架空のレシートを、iPhone の写真と同じ大きさで作る */
 async function receipt(page: Page): Promise<Buffer> {
   const url = await page.evaluate(() => {
