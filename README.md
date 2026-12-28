@@ -4,9 +4,9 @@
 
 **使う → https://ossannote.github.io/itsukaeta/**
 
-| そろそろ | 詳細 | ダークモード |
-|---|---|---|
-| ![期限の近い順の一覧](docs/soon.png) | ![家電の詳細と写真](docs/detail.png) | ![ダークモードの一覧](docs/dark.png) |
+| そろそろ | 詳細 |
+|---|---|
+| ![期限の近い順の一覧](docs/soon.png) | ![家電の詳細と写真](docs/detail.png) |
 
 画面の内容はすべて架空のデータです。
 
