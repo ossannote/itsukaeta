@@ -111,15 +111,23 @@ function fold(text: string): string {
     .replace(/[-\u2010-\u2015\u2212]/g, '');
 }
 
-/** 名前、メーカー、型番、メモから探す。空白で区切った言葉をすべて含むものを返す */
-export function search(purchases: Purchase[], query: string): Purchase[] {
+/** 空白で区切った言葉をすべて含むものを返す。言葉がなければ全部 */
+function matching<T>(items: T[], query: string, textOf: (item: T) => string[]): T[] {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  if (!words.length) return purchases;
-  return purchases.filter((p) => {
-    const text = fold([p.name, p.maker, p.model, p.memo].join('\n'));
+  if (!words.length) return items;
+  return items.filter((item) => {
+    const text = fold(textOf(item).join('\n'));
     return words.every((w) => text.includes(w));
   });
 }
+
+/** 買ったものを、名前、メーカー、型番、購入店、メモから探す */
+export const search = (purchases: Purchase[], query: string): Purchase[] =>
+  matching(purchases, query, (p) => [p.name, p.maker, p.model, p.shop, p.memo]);
+
+/** くり返すことを、名前、メモ、ひも付けた家電の名前から探す */
+export const searchTasks = (tasks: Task[], purchases: Purchase[], query: string): Task[] =>
+  matching(tasks, query, (t) => [t.name, t.memo, purchases.find((p) => p.id === t.purchaseId)?.name ?? '']);
 
 export interface Remaining {
   state: 'over' | 'today' | 'ahead';
@@ -172,6 +180,19 @@ export function soon(data: Data, now: Day): { due: DueRow[]; free: FreeRow[] } {
     a.lastOn === b.lastOn ? a.task.name.localeCompare(b.task.name, 'ja') : a.lastOn < b.lastOn ? -1 : 1,
   );
   return { due, free };
+}
+
+/** この日数より先のものは「それ以降」として畳む */
+export const NEAR_DAYS = 30;
+
+/** 期限の近い順の並びを、過ぎたもの、近いもの（当日を含む）、それ以降に分ける */
+export function byDistance(due: DueRow[], now: Day): { over: DueRow[]; near: DueRow[]; far: DueRow[] } {
+  const limit = addDays(now, NEAR_DAYS);
+  return {
+    over: due.filter((r) => r.due < now),
+    near: due.filter((r) => r.due >= now && r.due <= limit),
+    far: due.filter((r) => r.due > limit),
+  };
 }
 
 /** 説明書のURL。http と https だけを許す。不正なら null */

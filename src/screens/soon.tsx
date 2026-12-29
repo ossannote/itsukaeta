@@ -1,14 +1,15 @@
 import { useApp } from '../context';
 import { daysBetween, formatLong, formatShort, weekday } from '../lib/date';
-import { BACKUP_NOTICE_DAYS, cycleText, remaining, soon, type Task } from '../lib/model';
+import { BACKUP_NOTICE_DAYS, byDistance, cycleText, NEAR_DAYS, nextDue, remaining, soon, type DueRow, type Task } from '../lib/model';
 import { needsHomeScreen } from '../lib/platform';
 import { go } from '../lib/router';
 import { addSample, drawReceipt, hasSample, isSample, SAMPLE_PREFIX, sampleData } from '../lib/sample';
 import { shrink } from '../lib/image';
 import { messageOf } from '../lib/store';
 import { today } from '../lib/date';
+import type { ComponentChildren } from 'preact';
 import type { Snapshot } from '../lib/store';
-import { useRef } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { DueCell, Nav, Plate, Row, Section } from '../ui';
 
 /** 最後の書き出しから30日以上（まだなら使い始めから）たっていれば、その日数 */
@@ -38,6 +39,55 @@ export function DoneButton({ task, lastOn }: { task: Task; lastOn: string }) {
   );
 }
 
+/** くり返すことの1行。sub を渡さなければ、ひも付けた家電と予定を添える */
+export function TaskRow({ task, lastOn, sub }: { task: Task; lastOn: string; sub?: ComponentChildren }) {
+  const { data } = useApp();
+  const due = nextDue(lastOn, task.cycle);
+  const n = daysBetween(lastOn, data.now);
+  const thing = data.purchases.find((p) => p.id === task.purchaseId)?.name;
+  return (
+    <Row
+      href={`task/${task.id}`}
+      cell={<DueCell r={due ? remaining(due, data.now) : n > 0 ? { lead: '前回から', main: `${n}日`, tail: '' } : { lead: '前回', main: '今日', tail: '' }} />}
+      title={task.name}
+      sub={
+        sub ?? (
+          <>
+            {thing && <span class="line">{thing}</span>}
+            <span class="line">{due ? `${formatShort(due, data.now)}・${cycleText(task.cycle)}` : `前回 ${formatShort(lastOn, data.now)}`}</span>
+          </>
+        )
+      }
+    >
+      <DoneButton task={task} lastOn={lastOn} />
+    </Row>
+  );
+}
+
+function DueRows({ rows }: { rows: DueRow[] }) {
+  const { data } = useApp();
+  return (
+    <ul class="rows">
+      {rows.map((r) =>
+        r.kind === 'warranty' ? (
+          <Row
+            key={r.key}
+            href={`purchase/${r.purchase.id}`}
+            cell={<DueCell r={remaining(r.due, data.now)} />}
+            title={`${r.purchase.name}の保証`}
+            sub={`${formatShort(r.due, data.now)}まで`}
+          />
+        ) : (
+          <TaskRow key={r.key} task={r.task} lastOn={r.lastOn} />
+        ),
+      )}
+    </ul>
+  );
+}
+
+/** 詳細から戻ったときに同じ開き方で見せるため、画面の外に持つ。null はまだ押していない */
+let lastFarOpen: boolean | null = null;
+
 export function SoonScreen() {
   const { data, store, notify } = useApp();
   const busy = useRef(false);
@@ -59,8 +109,11 @@ export function SoonScreen() {
     }
   }
   const { due, free } = soon(data, data.now);
+  const { over, near, far } = byDistance(due, data.now);
+  const [farOpen, setFarOpen] = useState(lastFarOpen);
+  // 近いものがなければ、画面が空に見えないよう初めから開いておく
+  const open = farOpen ?? !(over.length + near.length);
   const age = backupAge(data);
-  const thing = (id: string | null) => data.purchases.find((p) => p.id === id)?.name;
   const none = !data.purchases.length && !data.tasks.length;
 
   return (
@@ -95,67 +148,36 @@ export function SoonScreen() {
           </p>
         )}
 
-        {!none && (
-          <Section title="期限の近い順" count={`${due.length}件`}>
-            {due.length ? (
-              <ul class="rows">
-                {due.map((r) =>
-                  r.kind === 'warranty' ? (
-                    <Row
-                      key={r.key}
-                      href={`purchase/${r.purchase.id}`}
-                      cell={<DueCell r={remaining(r.due, data.now)} />}
-                      title={`${r.purchase.name}の保証`}
-                      sub={`${formatShort(r.due, data.now)}まで`}
-                    />
-                  ) : (
-                    <Row
-                      key={r.key}
-                      href={`task/${r.task.id}`}
-                      cell={<DueCell r={remaining(r.due, data.now)} />}
-                      title={r.task.name}
-                      sub={
-                        <>
-                          {thing(r.task.purchaseId) && <span class="line">{thing(r.task.purchaseId)}</span>}
-                          <span class="line">
-                            {formatShort(r.due, data.now)}・{cycleText(r.task.cycle)}
-                          </span>
-                        </>
-                      }
-                    >
-                      <DoneButton task={r.task} lastOn={r.lastOn} />
-                    </Row>
-                  ),
-                )}
-              </ul>
-            ) : (
-              <p class="none">期限のあるものはありません。</p>
-            )}
+        {!none && !due.length && (
+          <Section title="期限の近い順" count="0件">
+            <p class="none">期限のあるものはありません。</p>
+          </Section>
+        )}
+        {over.length > 0 && (
+          <Section title="過ぎているもの" count={`${over.length}件`}>
+            <DueRows rows={over} />
+          </Section>
+        )}
+        {(near.length > 0 || (far.length > 0 && !over.length)) && (
+          <Section title={`${NEAR_DAYS}日以内`} count={`${near.length}件`}>
+            {near.length ? <DueRows rows={near} /> : <p class="none">{NEAR_DAYS}日以内に期限が来るものはありません。</p>}
+          </Section>
+        )}
+        {far.length > 0 && (
+          <Section title="それ以降" count={`${far.length}件`}>
+            {open && <DueRows rows={far} />}
+            <button class={`btn wide ${open ? 'gap' : ''}`} type="button" aria-expanded={open} onClick={() => setFarOpen((lastFarOpen = !open))}>
+              {open ? 'それ以降をたたむ' : `それ以降の${far.length}件を表示`}
+            </button>
           </Section>
         )}
 
         {free.length > 0 && (
           <Section title="周期なし" count={`${free.length}件`}>
             <ul class="rows">
-              {free.map(({ task, lastOn }) => {
-                const n = daysBetween(lastOn, data.now);
-                return (
-                  <Row
-                    key={task.id}
-                    href={`task/${task.id}`}
-                    cell={<DueCell r={n > 0 ? { lead: '前回から', main: `${n}日`, tail: '' } : { lead: '前回', main: '今日', tail: '' }} />}
-                    title={task.name}
-                    sub={
-                      <>
-                        {thing(task.purchaseId) && <span class="line">{thing(task.purchaseId)}</span>}
-                        <span class="line">前回 {formatShort(lastOn, data.now)}</span>
-                      </>
-                    }
-                  >
-                    <DoneButton task={task} lastOn={lastOn} />
-                  </Row>
-                );
-              })}
+              {free.map(({ task, lastOn }) => (
+                <TaskRow key={task.id} task={task} lastOn={lastOn} />
+              ))}
             </ul>
           </Section>
         )}

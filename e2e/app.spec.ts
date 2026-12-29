@@ -183,6 +183,37 @@ test('詳細から戻ると、一覧の元の位置に戻る', async ({ page }) 
   await expect.poll(y).toBe(0);
 });
 
+test('遠い期限は畳み、開いたまま詳細から戻れる', async ({ page }) => {
+  await addTask(page, '浄水カートリッジ', '2026-11-07', '日', '90');
+  await nav(page, 'そろそろ');
+  // 近いものがなければ、初めから開いている
+  await expect(page.getByText('30日以内に期限が来るものはありません。')).toBeVisible();
+  await expect(row(page, '浄水カートリッジ')).toContainText('あと39日');
+  await addTask(page, '歯ブラシ', '2026-11-28', '日', '30');
+  await addTask(page, '電池', '2026-12-01', '日', '10');
+  await nav(page, 'そろそろ');
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['過ぎているもの', '30日以内', 'それ以降']);
+  await expect(row(page, '浄水カートリッジ')).toHaveCount(0);
+  await page.getByRole('button', { name: 'それ以降の1件を表示' }).click();
+  await row(page, '浄水カートリッジ').getByRole('link').click();
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(row(page, '浄水カートリッジ')).toBeVisible();
+  await page.getByRole('button', { name: 'それ以降をたたむ' }).click();
+  await expect(row(page, '浄水カートリッジ')).toHaveCount(0);
+});
+
+test('くり返すことも検索し、その場で記録できる', async ({ page }) => {
+  await addTask(page, '歯ブラシ', '2026-11-28', '日', '30');
+  await nav(page, '買ったもの');
+  await expect(row(page, '歯ブラシ')).toHaveCount(0);
+  await page.getByLabel(/さがす/).fill('はぶらし');
+  await expect(page.getByText('見つかりませんでした。')).toBeVisible();
+  await page.getByLabel(/さがす/).fill('ぶらし');
+  await expect(page.getByText('1件見つかりました。')).toBeVisible();
+  await page.getByRole('button', { name: '歯ブラシを今日やった' }).click();
+  await expect(row(page, '歯ブラシ')).toContainText('あと30日');
+});
+
 test('作業を編集しても、履歴は変わらない', async ({ page }) => {
   await addTask(page, '浄水カートリッジ', '2026-11-07', '日', '90');
   await nav(page, 'そろそろ');
