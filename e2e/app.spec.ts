@@ -214,6 +214,80 @@ test('くり返すことも検索し、その場で記録できる', async ({ pa
   await expect(row(page, '歯ブラシ')).toContainText('あと30日');
 });
 
+test('交換品と在庫を記録し、「今日やった」で1つ減り、取り消すと戻る', async ({ page }) => {
+  await addTask(page, '浄水カートリッジ', '2026-09-20', '日', '90');
+  await nav(page, 'そろそろ');
+  await row(page, '浄水カートリッジ').getByRole('link').click();
+  await page.getByRole('button', { name: '編集' }).click();
+  await page.getByText('交換品（なくても可）').click();
+  await page.getByLabel('品番・商品名').fill('SW-3');
+  await page.getByLabel('購入先のURL').fill('javascript:alert(1)');
+  await page.getByLabel('在庫の数').fill('x');
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByText('http または https で始まるURLを入れてください。')).toBeVisible();
+  await expect(page.getByText('0〜9999の数字を入れてください。')).toBeVisible();
+  await page.getByLabel('購入先のURL').fill('example.com/sw3');
+  await page.getByLabel('在庫の数').fill('１');
+  await page.getByRole('button', { name: '保存する' }).click();
+  await expect(page.getByRole('link', { name: '購入先を開く' })).toHaveAttribute('href', 'https://example.com/sw3');
+  await expect(page.getByText('残り1個')).toBeVisible();
+  await page.getByRole('button', { name: '在庫を1つ増やす' }).click();
+  await expect(page.getByText('残り2個')).toBeVisible();
+  await page.getByRole('button', { name: '在庫を1つ減らす' }).click();
+  await expect(page.getByText('残り1個')).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+
+  await expect(row(page, '浄水カートリッジ')).toContainText('在庫1個');
+  await page.getByRole('button', { name: '浄水カートリッジを今日やった' }).click();
+  await expect(page.getByText('在庫がなくなりました。')).toBeVisible();
+  await expect(row(page, '浄水カートリッジ')).toContainText('在庫なし');
+  // 日付を直してから取り消しても、在庫は1つだけ戻る
+  await page.getByRole('button', { name: '別の日付にする' }).click();
+  await page.getByRole('dialog').getByLabel('日付').fill('2026-12-27');
+  await page.getByRole('button', { name: '記録する' }).click();
+  await expect(page.getByText('12/27で記録しました。')).toBeVisible();
+  await expect(row(page, '浄水カートリッジ')).toContainText('在庫なし');
+  await page.getByRole('button', { name: '取り消す' }).click();
+  await expect(row(page, '浄水カートリッジ')).toContainText('在庫1個');
+  await nav(page, '買ったもの');
+  await page.getByLabel(/さがす/).fill('sw3');
+  await expect(row(page, '浄水カートリッジ')).toBeVisible();
+});
+
+test('次の予定だけを延期し、記録すると元の周期に戻る', async ({ page }) => {
+  await addTask(page, '歯ブラシ', '2026-11-25', '日', '30');
+  await nav(page, 'そろそろ');
+  await expect(row(page, '歯ブラシ')).toContainText('3日過ぎています');
+  await row(page, '歯ブラシ').getByRole('link').click();
+  await page.getByRole('button', { name: '今回は延期する' }).click();
+  const day = page.getByRole('dialog').getByLabel('次の予定日');
+  await expect(day).toHaveValue('2027-01-04');
+  await day.fill('2026-12-28');
+  await page.getByRole('button', { name: '延期する', exact: true }).click();
+  await expect(page.getByText('今日より後の日付にしてください。')).toBeVisible();
+  await page.getByRole('button', { name: '1週間のばす' }).click();
+  await page.getByRole('button', { name: '延期する', exact: true }).click();
+  await expect(page.getByText('次の予定を2027/1/4に延期しました。')).toBeVisible();
+  await expect(page.getByText('延期中（もとの予定は12/25）')).toBeVisible();
+  await expect(page.getByRole('listitem')).toHaveCount(1);
+  await page.getByRole('button', { name: '編集' }).click();
+  await expect(page.getByText('次は 2027年1月4日')).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+  // もう一度のばすと、いまの予定から数える
+  await page.getByRole('button', { name: '延期の日付を変える' }).click();
+  await expect(day).toHaveValue('2027-01-11');
+  await page.getByRole('button', { name: 'やめる', exact: true }).click();
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(row(page, '歯ブラシ')).toContainText('2027/1/4に延期');
+  await page.getByRole('button', { name: '歯ブラシを今日やった' }).click();
+  await expect(row(page, '歯ブラシ')).toContainText('あと30日');
+  await page.getByRole('button', { name: '取り消す' }).click();
+  await expect(row(page, '歯ブラシ')).toContainText('あと7日');
+  await row(page, '歯ブラシ').getByRole('link').click();
+  await page.getByRole('button', { name: '延期をやめる' }).click();
+  await expect(page.getByText('3日過ぎています')).toBeVisible();
+});
+
 test('作業を編集しても、履歴は変わらない', async ({ page }) => {
   await addTask(page, '浄水カートリッジ', '2026-11-07', '日', '90');
   await nav(page, 'そろそろ');

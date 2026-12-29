@@ -2,10 +2,10 @@ import { strFromU8, strToU8, unzipSync, Zip, ZipPassThrough } from 'fflate';
 import { isDay, today, type Day } from './date';
 import { loadAll, loadImage, type DB } from './db';
 import { UserError } from './errors';
-import { LIMITS, normalizeUrl, type Cycle, type Data, type Log, type Photo, type Purchase, type Task, type Warranty } from './model';
+import { LIMITS, normalizeUrl, type Cycle, type Data, type Log, type Photo, type Postponed, type Purchase, type Task, type Warranty } from './model';
 
 /** 書き出しファイルの版。形を変えたら上げて、migrations に変換を足す */
-export const FORMAT = 2;
+export const FORMAT = 3;
 
 export interface Backup {
   /** ファイルに書かれていた版 */
@@ -22,6 +22,12 @@ type Raw = Record<string, unknown>;
 const migrations: Record<number, (raw: Raw) => Raw> = {
   // 第2版で写真を足した
   1: (raw) => ({ ...raw, data: { ...record(raw.data, 'データ'), photos: [] } }),
+  // 第3版で、作業に交換品の情報と延期を足した
+  2: (raw) => {
+    const data = record(raw.data, 'データ');
+    const tasks = list(data.tasks, (t) => ({ ...record(t, 'くり返すこと'), part: '', partUrl: '', stock: null, postponed: null }), 'くり返すこと');
+    return { ...raw, data: { ...data, tasks } };
+  },
 };
 
 const JSON_NAME = 'itsukaeta.json';
@@ -137,15 +143,26 @@ function cycle(v: unknown, what: string): Cycle {
   if (c.unit !== 'day' && c.unit !== 'week' && c.unit !== 'month') throw broken(what);
   return { n: int(c.n, 1, LIMITS.cycle, what), unit: c.unit };
 }
+function postponed(v: unknown, what: string): Postponed | null {
+  if (v === null) return null;
+  const p = record(v, what);
+  return { logId: id(p.logId, what), until: day(p.until, what) };
+}
 function task(v: unknown, i: number): Task {
   const at = `くり返すこと ${i + 1}件目`;
   const r = record(v, at);
+  const partUrl = normalizeUrl(str(r.partUrl, LIMITS.url, at));
+  if (partUrl === null) throw broken(`${at}のURL`);
   return {
     id: id(r.id, at),
     name: name(r.name, `${at}の名前`),
     cycle: cycle(r.cycle, `${at}の周期`),
     memo: str(r.memo, LIMITS.memo, at),
     purchaseId: r.purchaseId === null ? null : id(r.purchaseId, at),
+    part: str(r.part, LIMITS.text, at),
+    partUrl,
+    stock: r.stock === null ? null : int(r.stock, 0, LIMITS.stock, `${at}の在庫`),
+    postponed: postponed(r.postponed, `${at}の延期`),
     createdAt: time(r.createdAt, at),
     updatedAt: time(r.updatedAt, at),
   };

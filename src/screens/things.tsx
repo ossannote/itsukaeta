@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { formatShort } from '../lib/date';
-import { logsOf, remaining, search, searchTasks, warrantyUntil, type Purchase } from '../lib/model';
+import { remaining, search, searchTasks, warrantyUntil, type Purchase } from '../lib/model';
 import { go } from '../lib/router';
 import { TaskRow } from './soon';
 import { DueCell, Field, Nav, Plate, Row, Section } from '../ui';
@@ -16,9 +16,7 @@ export function ThingsScreen() {
   const searching = !!query.trim();
   // ふだんは「そろそろ」に出ているので、探しているときだけ見せる
   const tasks = searching
-    ? searchTasks(data.tasks, data.purchases, query)
-        .map((task) => ({ task, lastOn: logsOf(data.logs, task.id)[0]?.doneOn ?? data.now }))
-        .sort((a, b) => a.task.name.localeCompare(b.task.name, 'ja'))
+    ? searchTasks(data.tasks, data.purchases, query).sort((a, b) => a.name.localeCompare(b.name, 'ja'))
     : [];
   const found = items.length + tasks.length;
   const byDue = (a: { until: string | null }, b: { until: string | null }) => (a.until! < b.until! ? -1 : 1);
@@ -80,8 +78,8 @@ export function ThingsScreen() {
         {tasks.length > 0 && (
           <Section title="くり返すこと" count={`${tasks.length}件`}>
             <ul class="rows">
-              {tasks.map((x) => (
-                <TaskRow key={x.task.id} {...x} />
+              {tasks.map((t) => (
+                <TaskRow key={t.id} task={t} />
               ))}
             </ul>
           </Section>

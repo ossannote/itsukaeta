@@ -29,8 +29,24 @@ export interface Task {
   memo: string;
   /** ひも付け先の「買ったもの」。なければ null */
   purchaseId: string | null;
+  /** 交換品の品番や商品名 */
+  part: string;
+  /** 交換品の購入先 */
+  partUrl: string;
+  /** 交換品の残りの数。数えないなら null */
+  stock: number | null;
+  postponed: Postponed | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * 次の予定だけの延期。logId の記録が最新の間だけ効く。
+ * 新しく記録すれば自然に終わり、その記録を取り消せば延期も元に戻る。
+ */
+export interface Postponed {
+  logId: string;
+  until: Day;
 }
 
 /** 作業を1回行った記録。同じ作業は1日1件 */
@@ -69,7 +85,7 @@ export interface Data {
   photos: Photo[];
 }
 
-export const LIMITS = { years: 99, months: 1188, cycle: 9999, name: 100, text: 200, url: 2000, memo: 5000 };
+export const LIMITS = { years: 99, months: 1188, cycle: 9999, name: 100, text: 200, url: 2000, memo: 5000, stock: 9999 };
 
 export function warrantyUntil(p: Pick<Purchase, 'purchasedOn' | 'warranty'>): Day | null {
   const w = p.warranty;
@@ -83,6 +99,20 @@ export function nextDue(lastOn: Day, cycle: Cycle): Day | null {
   if (!cycle) return null;
   if (cycle.unit === 'month') return addMonths(lastOn, cycle.n);
   return addDays(lastOn, cycle.unit === 'week' ? cycle.n * 7 : cycle.n);
+}
+
+/** 延期していれば、その日付。もとの予定より前にはならない */
+function postponedTo(task: Task, last: Log, next: Day): Day | null {
+  const p = task.postponed;
+  return p && p.logId === last.id && p.until > next ? p.until : null;
+}
+
+/** 作業の次の予定。last は最新の記録。postponed は延期の結果かどうか */
+export function taskDue(task: Task, last: Log | undefined): { due: Day; original: Day; postponed: boolean } | null {
+  const original = last ? nextDue(last.doneOn, task.cycle) : null;
+  if (!last || !original) return null;
+  const until = postponedTo(task, last, original);
+  return { due: until ?? original, original, postponed: !!until };
 }
 
 export function cycleText(cycle: Cycle): string {
@@ -125,9 +155,9 @@ function matching<T>(items: T[], query: string, textOf: (item: T) => string[]): 
 export const search = (purchases: Purchase[], query: string): Purchase[] =>
   matching(purchases, query, (p) => [p.name, p.maker, p.model, p.shop, p.memo]);
 
-/** くり返すことを、名前、メモ、ひも付けた家電の名前から探す */
+/** くり返すことを、名前、メモ、交換品、ひも付けた家電の名前から探す */
 export const searchTasks = (tasks: Task[], purchases: Purchase[], query: string): Task[] =>
-  matching(tasks, query, (t) => [t.name, t.memo, purchases.find((p) => p.id === t.purchaseId)?.name ?? '']);
+  matching(tasks, query, (t) => [t.name, t.memo, t.part, purchases.find((p) => p.id === t.purchaseId)?.name ?? '']);
 
 export interface Remaining {
   state: 'over' | 'today' | 'ahead';
@@ -168,10 +198,11 @@ export function soon(data: Data, now: Day): { due: DueRow[]; free: FreeRow[] } {
     if (until && until >= now) due.push({ kind: 'warranty', key: `w-${purchase.id}`, due: until, purchase });
   }
   for (const task of data.tasks) {
-    const lastOn = logsOf(data.logs, task.id)[0]?.doneOn;
-    if (!lastOn) continue;
-    const next = nextDue(lastOn, task.cycle);
-    if (next) due.push({ kind: 'task', key: `t-${task.id}`, due: next, task, lastOn });
+    const last = logsOf(data.logs, task.id)[0];
+    if (!last) continue;
+    const lastOn = last.doneOn;
+    const next = taskDue(task, last);
+    if (next) due.push({ kind: 'task', key: `t-${task.id}`, due: next.due, task, lastOn });
     else free.push({ task, lastOn });
   }
   const name = (r: DueRow) => (r.kind === 'task' ? r.task.name : r.purchase.name);

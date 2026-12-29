@@ -1,6 +1,6 @@
 import { useApp } from '../context';
 import { daysBetween, formatLong, formatShort, weekday } from '../lib/date';
-import { BACKUP_NOTICE_DAYS, byDistance, cycleText, NEAR_DAYS, nextDue, remaining, soon, type DueRow, type Task } from '../lib/model';
+import { BACKUP_NOTICE_DAYS, byDistance, cycleText, logsOf, NEAR_DAYS, remaining, soon, taskDue, type DueRow, type Task } from '../lib/model';
 import { needsHomeScreen } from '../lib/platform';
 import { go } from '../lib/router';
 import { addSample, drawReceipt, hasSample, isSample, SAMPLE_PREFIX, sampleData } from '../lib/sample';
@@ -40,23 +40,30 @@ export function DoneButton({ task, lastOn }: { task: Task; lastOn: string }) {
 }
 
 /** くり返すことの1行。sub を渡さなければ、ひも付けた家電と予定を添える */
-export function TaskRow({ task, lastOn, sub }: { task: Task; lastOn: string; sub?: ComponentChildren }) {
+export function TaskRow({ task, sub }: { task: Task; sub?: ComponentChildren }) {
   const { data } = useApp();
-  const due = nextDue(lastOn, task.cycle);
+  const last = logsOf(data.logs, task.id)[0];
+  const lastOn = last?.doneOn ?? data.now;
+  const next = taskDue(task, last);
   const n = daysBetween(lastOn, data.now);
   const thing = data.purchases.find((p) => p.id === task.purchaseId)?.name;
   return (
     <Row
       href={`task/${task.id}`}
-      cell={<DueCell r={due ? remaining(due, data.now) : n > 0 ? { lead: '前回から', main: `${n}日`, tail: '' } : { lead: '前回', main: '今日', tail: '' }} />}
+      cell={<DueCell r={next ? remaining(next.due, data.now) : n > 0 ? { lead: '前回から', main: `${n}日`, tail: '' } : { lead: '前回', main: '今日', tail: '' }} />}
       title={task.name}
       sub={
-        sub ?? (
-          <>
-            {thing && <span class="line">{thing}</span>}
-            <span class="line">{due ? `${formatShort(due, data.now)}・${cycleText(task.cycle)}` : `前回 ${formatShort(lastOn, data.now)}`}</span>
-          </>
-        )
+        <>
+          {sub ?? (
+            <>
+              {thing && <span class="line">{thing}</span>}
+              <span class="line">
+                {next ? `${formatShort(next.due, data.now)}${next.postponed ? 'に延期' : ''}・${cycleText(task.cycle)}` : `前回 ${formatShort(lastOn, data.now)}`}
+              </span>
+            </>
+          )}
+          {task.stock !== null && <span class={`line ${task.stock ? '' : 'alert'}`}>{task.stock ? `在庫${task.stock}個` : '在庫なし'}</span>}
+        </>
       }
     >
       <DoneButton task={task} lastOn={lastOn} />
@@ -78,7 +85,7 @@ function DueRows({ rows }: { rows: DueRow[] }) {
             sub={`${formatShort(r.due, data.now)}まで`}
           />
         ) : (
-          <TaskRow key={r.key} task={r.task} lastOn={r.lastOn} />
+          <TaskRow key={r.key} task={r.task} />
         ),
       )}
     </ul>
@@ -175,8 +182,8 @@ export function SoonScreen() {
         {free.length > 0 && (
           <Section title="周期なし" count={`${free.length}件`}>
             <ul class="rows">
-              {free.map(({ task, lastOn }) => (
-                <TaskRow key={task.id} task={task} lastOn={lastOn} />
+              {free.map(({ task }) => (
+                <TaskRow key={task.id} task={task} />
               ))}
             </ul>
           </Section>

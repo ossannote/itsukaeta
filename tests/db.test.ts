@@ -2,8 +2,8 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openDB } from 'idb';
 import { additions, exportFile, FORMAT, parse, parseFile, restore, serialize } from '../src/lib/backup';
-import { addPhoto, createTask, deleteLog, deletePhoto, deletePurchase, deleteTask, loadAll, loadImage, openStore, putLog, savePurchase, setLastBackup, setPhotoKind, updateTask, type DB } from '../src/lib/db';
-import type { Data } from '../src/lib/model';
+import { addPhoto, changeStock, createTask, deleteLog, deletePhoto, deletePurchase, deleteTask, loadAll, loadImage, openStore, postpone, putLog, savePurchase, setLastBackup, setPhotoKind, updateTask, type DB } from '../src/lib/db';
+import { logsOf, taskDue, type Data } from '../src/lib/model';
 import { jpeg, log, photo, purchase, sample, task } from './fixtures';
 
 let db: DB;
@@ -27,8 +27,50 @@ describe('記録と取り消し', () => {
     const before = await stored();
     await putLog(db, log('new', 't1', '2026-12-28'));
     expect(await stored()).not.toEqual(before);
-    await deleteLog(db, 'new');
+    await deleteLog(db, 'new', true);
     expect(await stored()).toEqual(before);
+  });
+  it('在庫は、最新の記録を足したときだけ1つ減る', async () => {
+    const stock = async () => (await stored()).tasks[0]!.stock;
+    await createTask(db, task('t', { stock: 1 }), log('a', 't', '2026-12-01'));
+    expect(await stock()).toBe(1);
+    expect(await putLog(db, log('old', 't', '2026-11-01'))).toBe(false);
+    expect(await putLog(db, log('a', 't', '2026-12-02'))).toBe(false);
+    expect(await stock()).toBe(1);
+    expect(await putLog(db, log('b', 't', '2026-12-10'))).toBe(true);
+    expect(await stock()).toBe(0);
+    // なくなったら、減らさずに記録だけする
+    expect(await putLog(db, log('c', 't', '2026-12-20'))).toBe(false);
+    expect(await stock()).toBe(0);
+    await deleteLog(db, 'c');
+    expect(await stock()).toBe(0);
+    await deleteLog(db, 'b', true);
+    expect(await stock()).toBe(1);
+  });
+  it('在庫を増減する。0より減らず、数えていない作業は変えない', async () => {
+    await createTask(db, task('t', { stock: 1 }), log('a', 't', '2026-12-01'));
+    await createTask(db, task('u'), log('b', 'u', '2026-12-01'));
+    await changeStock(db, 't', -1);
+    await changeStock(db, 't', -1);
+    await changeStock(db, 'u', 1);
+    expect((await stored()).tasks.map((t) => t.stock)).toEqual([0, null]);
+    await changeStock(db, 't', 1);
+    expect((await stored()).tasks[0]!.stock).toBe(1);
+  });
+  it('延期は次の記録で終わり、取り消すと元に戻る', async () => {
+    await createTask(db, task('t', { cycle: { n: 10, unit: 'day' } }), log('a', 't', '2026-12-01'));
+    await postpone(db, 't', { logId: 'a', until: '2026-12-25' });
+    const due = async () => {
+      const d = await stored();
+      return taskDue(d.tasks[0]!, logsOf(d.logs, 't')[0])!.due;
+    };
+    expect(await due()).toBe('2026-12-25');
+    await putLog(db, log('b', 't', '2026-12-20'));
+    expect(await due()).toBe('2026-12-30');
+    await deleteLog(db, 'b', true);
+    expect(await due()).toBe('2026-12-25');
+    await postpone(db, 't', null);
+    expect(await due()).toBe('2026-12-11');
   });
   it('同じ作業は1日1件。2件目は断り、元の記録を残す', async () => {
     await createTask(db, task('t'), log('a', 't', '2026-12-28'));
@@ -220,6 +262,48 @@ describe('記録の削除', () => {
   });
 });
 
+/** 第2版までの作業の形。交換品と延期がない */
+const oldTasks = () => sample().tasks.map(({ part: _a, partUrl: _b, stock: _c, postponed: _d, ...rest }) => rest);
+const upgraded = (): Data => ({ ...sample(), tasks: sample().tasks.map((t) => ({ ...t, part: '', partUrl: '', stock: null, postponed: null })) });
+
+describe('第2版からの移行', () => {
+  it('第2版のデータベースを開くと、記録も写真も保ったまま、作業に項目が増える', async () => {
+    const name = `itsukaeta-v2-${n}`;
+    const v2 = await openDB(name, 2, {
+      upgrade(d) {
+        for (const s of ['purchases', 'tasks']) d.createObjectStore(s, { keyPath: 'id' });
+        d.createObjectStore('logs', { keyPath: 'id' }).createIndex('taskDay', ['taskId', 'doneOn'], { unique: true });
+        d.createObjectStore('meta');
+        d.createObjectStore('photos', { keyPath: 'id' }).createIndex('purchaseId', 'purchaseId');
+        d.createObjectStore('images');
+      },
+    });
+    const s = sample();
+    for (const x of s.purchases) await v2.put('purchases', x);
+    for (const x of oldTasks()) await v2.put('tasks', x);
+    for (const x of s.logs) await v2.put('logs', x);
+    await v2.put('photos', photo('ph1', 'p1'));
+    await v2.put('images', jpeg(5000, 1), 'ph1');
+    await v2.put('meta', '2026-12-01', 'lastBackupOn');
+    v2.close();
+    const v3 = await openStore(name);
+    expect(await stored(v3)).toEqual(sorted({ ...upgraded(), photos: [photo('ph1', 'p1')] }));
+    expect(await loadImage(v3, 'ph1')).toEqual(jpeg(5000, 1));
+    expect((await loadAll(v3)).lastBackupOn).toBe('2026-12-01');
+    // 開き直しても変わらない
+    await changeStock(v3, 't1', 1);
+    const before = await stored(v3);
+    v3.close();
+    expect(await stored(await openStore(name))).toEqual(before);
+  });
+  it('第2版の書き出しファイルを読める', () => {
+    const data = { ...sample(), tasks: oldTasks() };
+    const b = parse(JSON.stringify({ app: 'itsukaeta', format: 2, exportedAt: '2026-12-28T00:00:00.000Z', data }));
+    expect(b.format).toBe(2);
+    expect(b.data).toEqual(upgraded());
+  });
+});
+
 describe('第1版からの移行', () => {
   it('第1版のデータベースを開くと、内容を保ったまま写真の置き場が増える', async () => {
     const name = `itsukaeta-v1-${n}`;
@@ -233,21 +317,22 @@ describe('第1版からの移行', () => {
     });
     const s = sample();
     for (const x of s.purchases) await v1.put('purchases', x);
-    for (const x of s.tasks) await v1.put('tasks', x);
+    for (const x of oldTasks()) await v1.put('tasks', x);
     for (const x of s.logs) await v1.put('logs', x);
     await v1.put('meta', '2026-12-01', 'lastBackupOn');
     v1.close();
     const v2 = await openStore(name);
-    expect(await stored(v2)).toEqual(sorted(s));
+    expect(await stored(v2)).toEqual(sorted(upgraded()));
     expect((await loadAll(v2)).lastBackupOn).toBe('2026-12-01');
     await addPhoto(v2, photo('ph1', 'p1'), jpeg(5000, 1));
     expect((await stored(v2)).photos).toHaveLength(1);
   });
   it('第1版の書き出しファイルを読める', () => {
-    const { photos: _none, ...data } = sample();
+    const { photos: _none, ...rest } = sample();
+    const data = { ...rest, tasks: oldTasks() };
     const b = parse(JSON.stringify({ app: 'itsukaeta', format: 1, exportedAt: '2026-12-28T00:00:00.000Z', data }));
     expect(b.format).toBe(1);
-    expect(b.data).toEqual(sample());
+    expect(b.data).toEqual(upgraded());
   });
 });
 
@@ -271,6 +356,9 @@ describe('ファイルの検査', () => {
     ['実在しない日付', (r) => (r.data.purchases[0].purchasedOn = '2026-02-30')],
     ['空の名前', (r) => (r.data.tasks[0].name = ' ')],
     ['危険なURL', (r) => (r.data.purchases[0].manualUrl = 'javascript:alert(1)')],
+    ['危険な購入先', (r) => (r.data.tasks[0].partUrl = 'javascript:alert(1)')],
+    ['負の在庫', (r) => (r.data.tasks[0].stock = -1)],
+    ['延期の日付', (r) => (r.data.tasks[2].postponed.until = '2026-13-01')],
     ['周期0', (r) => (r.data.tasks[0].cycle.n = 0)],
     ['重複した番号', (r) => r.data.purchases.push(r.data.purchases[0])],
     ['対象のない記録', (r) => (r.data.logs[0].taskId = 'nobody')],
