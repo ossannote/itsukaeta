@@ -724,6 +724,19 @@ form {
   color: var(--ink);
   font-size: 16px;
 }
+/* 標準の見た目のままだと、WebKit では長い選択肢が枠の外まで伸びて画面が横に動く */
+.field select {
+  -webkit-appearance: none;
+  appearance: none;
+  contain: paint;
+  overflow: hidden;
+  padding-right: 40px;
+  background: var(--card)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f5eea' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 12px center / 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .field input[type='date'] {
   -webkit-appearance: none;
   appearance: none;
