@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { averageInterval, nextDue, normalizeUrl, remaining, remainingText, search, soon, warrantyUntil } from '../src/lib/model';
+import { averageInterval, byDistance, nextDue, normalizeUrl, remaining, remainingText, search, searchTasks, soon, warrantyUntil } from '../src/lib/model';
 import { log, purchase, task } from './fixtures';
 
 const now = '2026-12-28';
@@ -50,6 +50,33 @@ describe('そろそろの一覧', () => {
     expect(soon(data, now).free.map((r) => r.task.id)).toEqual(['older', 'free']);
   });
   it('保証期間から最終日を計算する', () => expect(warrantyUntil(data.purchases[2]!)).toBe('2027-01-19'));
+});
+
+describe('期限の遠さで分ける', () => {
+  it('当日と30日後は近いもの、31日後からはそれ以降', () => {
+    const until = (id: string, day: string) => purchase(id, { warranty: { kind: 'until', until: day } });
+    const data = {
+      purchases: [until('today', '2026-12-28'), until('d30', '2027-01-27'), until('d31', '2027-01-28')],
+      tasks: [task('over', { cycle: { n: 1, unit: 'day' } })],
+      logs: [log('1', 'over', '2026-12-26')],
+      photos: [],
+    };
+    const { over, near, far } = byDistance(soon(data, now).due, now);
+    expect([over, near, far].map((x) => x.map((r) => r.key))).toEqual([['t-over'], ['w-today', 'w-d30'], ['w-d31']]);
+  });
+});
+
+describe('くり返すことの検索', () => {
+  const things = [purchase('p', { name: '空気清浄機', shop: 'サンプル電器' })];
+  const list = [task('a', { name: 'フィルター掃除', purchaseId: 'p' }), task('b', { name: '歯ブラシ', memo: 'やわらかめ' })];
+  const ids = (q: string) => searchTasks(list, things, q).map((t) => t.id);
+  it.each([
+    ['ふぃるたー', ['a']],
+    ['清浄機 掃除', ['a']],
+    ['やわらか', ['b']],
+    ['電池', []],
+  ])('「%s」', (q, expected) => expect(ids(q)).toEqual(expected));
+  it('買ったものは購入店からも見つかる', () => expect(search(things, 'サンプル電器')).toHaveLength(1));
 });
 
 describe('実際の平均間隔', () => {

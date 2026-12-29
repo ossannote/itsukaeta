@@ -4,10 +4,10 @@ import { useApp } from '../context';
 import { daysBetween, formatLong } from '../lib/date';
 import { averageInterval, cycleText, logsOf, nextDue, remaining, remainingText, warrantyUntil } from '../lib/model';
 import { go, replace } from '../lib/router';
-import { DueCell, KV, Row, Section, TopBar } from '../ui';
+import { KV, Section, TopBar } from '../ui';
 import { CalendarButton } from './calendar';
 import { PhotoSection } from './photos';
-import { DoneButton } from './soon';
+import { TaskRow } from './soon';
 
 export function Missing() {
   return (
@@ -72,23 +72,18 @@ export function PurchaseDetail({ id }: { id: string }) {
               const logs = logsOf(data.logs, t.id);
               const average = averageInterval(logs);
               const lastOn = logs[0]?.doneOn ?? data.now;
-              const due = nextDue(lastOn, t.cycle);
-              const n = daysBetween(lastOn, data.now);
               return (
-                <Row
+                <TaskRow
                   key={t.id}
-                  href={`task/${t.id}`}
-                  cell={<DueCell r={due ? remaining(due, data.now) : n > 0 ? { lead: '前回から', main: `${n}日`, tail: '' } : { lead: '前回', main: '今日', tail: '' }} />}
-                  title={t.name}
+                  task={t}
+                  lastOn={lastOn}
                   sub={
                     <>
                       <span class="line">{cycleText(t.cycle)}</span>
                       {average !== null && <span class="line">実際は平均{average}日</span>}
                     </>
                   }
-                >
-                  <DoneButton task={t} lastOn={lastOn} />
-                </Row>
+                />
               );
             })}
           </ul>
