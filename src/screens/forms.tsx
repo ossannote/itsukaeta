@@ -2,11 +2,12 @@ import type { ComponentChildren } from 'preact';
 import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { formatLong, isDay, today, type Day } from '../lib/date';
+import { Icon } from '../icons';
 import { createTask, deletePurchase, deleteTask, savePurchase, updateTask } from '../lib/db';
 import { LIMITS, logsOf, nextDue, normalizeUrl, taskDue, warrantyUntil, type Cycle, type Purchase, type Task, type Unit, type Warranty } from '../lib/model';
 import { back, replace, useLeaveGuard } from '../lib/router';
 import { messageOf, requestPersistence } from '../lib/store';
-import { Dialog, Field, Segments, TextArea, TopBar } from '../ui';
+import { Band, Dialog, Field, Segments, TextArea, TopBar } from '../ui';
 import { Missing } from './detail';
 import { PhotoDraftSection, usePhotoDraft, type PhotoDraft } from './photos';
 
@@ -127,12 +128,14 @@ function FormFrame(p: {
         {p.after}
         {p.remove && (
           <button class="btn danger wide" type="button" onClick={() => setAsk('delete')}>
+            <Icon name="trash" />
             削除する
           </button>
         )}
       </main>
       <div class="bottom">
         <button class="btn fill wide" type="submit" form="entry">
+          <Icon name="check" />
           保存する
         </button>
       </div>
@@ -242,9 +245,11 @@ function PurchaseForm({ purchase, top, draft, photoDraft }: { purchase?: Purchas
       }
       after={photoDraft && <PhotoDraftSection draft={photoDraft} />}
     >
-      <Field label="名前" required maxLength={LIMITS.name} value={f.name} onValue={set('name')} error={errors.name} autocomplete="off" />
-      <Field label="購入日" required type="date" value={f.purchasedOn} onValue={set('purchasedOn')} error={errors.purchasedOn} />
-      <div class="group">
+      <div class="card stack">
+        <Field label="名前" required maxLength={LIMITS.name} value={f.name} onValue={set('name')} error={errors.name} autocomplete="off" />
+        <Field label="購入日" required type="date" value={f.purchasedOn} onValue={set('purchasedOn')} error={errors.purchasedOn} />
+      </div>
+      <div class="card stack">
         <Segments
           label="保証"
           value={f.kind}
@@ -283,15 +288,14 @@ function PurchaseForm({ purchase, top, draft, photoDraft }: { purchase?: Purchas
           </p>
         )}
         {until && isDay(until) && (
-          <p class="boxed" aria-live="polite">
-            保証は <strong>{formatLong(until)}</strong> まで
-          </p>
+          <Band icon="shield">保証は {formatLong(until)} まで</Band>
         )}
       </div>
-      <details open={!!purchase || !!errors.manualUrl || undefined}>
+      <details class="card" open={!!purchase || !!errors.manualUrl || undefined}>
         <summary>
-          くわしく入力（あとからでも可）
-          <span class="hint block">メーカー、型番、購入店、説明書のURL、メモ</span>
+          <strong>くわしく入力（あとからでも可）</strong>
+          <Icon name="next" size={20} />
+          <span class="hint">メーカー、型番、購入店、説明書のURL、メモ</span>
         </summary>
         <div class="stack">
           <Field label="メーカー" maxLength={LIMITS.text} value={f.maker} onValue={set('maker')} autocomplete="off" />
@@ -394,9 +398,11 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
         }
       }
     >
-      <Field label="名前" required maxLength={LIMITS.name} value={f.name} onValue={set('name')} error={errors.name} autocomplete="off" />
-      {!task && <Field label="前回の日付" required type="date" max={today()} value={f.lastOn} onValue={set('lastOn')} error={errors.lastOn} />}
-      <div class="group">
+      <div class="card stack">
+        <Field label="名前" required maxLength={LIMITS.name} value={f.name} onValue={set('name')} error={errors.name} autocomplete="off" />
+        {!task && <Field label="前回の日付" required type="date" max={today()} value={f.lastOn} onValue={set('lastOn')} error={errors.lastOn} />}
+      </div>
+      <div class="card stack">
         <Segments
           label="周期"
           value={f.unit}
@@ -412,26 +418,28 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
           <Field label={{ day: '何日ごと', week: '何週ごと', month: '何か月ごと' }[f.unit]} inputMode="numeric" maxLength={4} value={f.n} onValue={set('n')} error={errors.n} />
         )}
         {next && isDay(next) && (
-          <p class="boxed" aria-live="polite">
-            次は <strong>{formatLong(next)}</strong>
-          </p>
+          <Band icon="loop">次は {formatLong(next)}</Band>
         )}
       </div>
-      <div class="field">
-        <label for={linkId}>どの家電の作業か（なくても可）</label>
-        <select id={linkId} value={f.purchaseId} onChange={(e) => set('purchaseId')(e.currentTarget.value)}>
-          <option value="">なし</option>
-          {data.purchases.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+      <div class="card stack">
+        <div class="field">
+          <label for={linkId}>どの家電の作業か（なくても可）</label>
+          <select id={linkId} value={f.purchaseId} onChange={(e) => set('purchaseId')(e.currentTarget.value)}>
+            <option value="">なし</option>
+            {data.purchases.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <TextArea label="メモ" maxLength={LIMITS.memo} value={f.memo} onValue={set('memo')} />
       </div>
-      <details open={partOpen || !!errors.partUrl || !!errors.stock || undefined}>
+      <details class="card" open={partOpen || !!errors.partUrl || !!errors.stock || undefined}>
         <summary>
-          交換品（なくても可）
-          <span class="hint block">品番、購入先のURL、在庫の数</span>
+          <strong>交換品（なくても可）</strong>
+          <Icon name="next" size={20} />
+          <span class="hint">品番、購入先のURL、在庫の数</span>
         </summary>
         <div class="stack">
           <Field label="品番・商品名" maxLength={LIMITS.text} value={f.part} onValue={set('part')} autocomplete="off" spellcheck={false} />
@@ -447,7 +455,6 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
           />
         </div>
       </details>
-      <TextArea label="メモ" maxLength={LIMITS.memo} value={f.memo} onValue={set('memo')} />
       {task && <p class="hint">やった日付は、前の画面の「履歴」の「直す」で変えられます。</p>}
     </FormFrame>
   );

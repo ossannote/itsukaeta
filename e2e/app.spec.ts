@@ -16,7 +16,9 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(({ page }) => expect((page as any).errors).toEqual([]));
 
-const nav = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name }).click();
+// 「設定」は下のナビではなく、右上の丸いボタンにある
+const nav = (page: Page, name: string) =>
+  (name === '設定' ? page.locator('header') : page.getByRole('navigation')).getByRole('link', { name }).click();
 const row = (page: Page, name: string) => page.getByRole('listitem').filter({ hasText: name });
 
 async function addTask(page: Page, name: string, lastOn: string, unit: string, n?: string) {
@@ -31,7 +33,7 @@ async function addTask(page: Page, name: string, lastOn: string, unit: string, n
   await page.getByRole('button', { name: '戻る' }).click();
 }
 async function load(page: Page, text: string) {
-  await nav(page, '設定');
+  if (!page.url().endsWith('#/settings')) await nav(page, '設定');
   await page.getByLabel('読み込むファイル').setInputFiles({ name: 'itsukaeta-2026-12-28.json', mimeType: 'application/json', buffer: Buffer.from(text) });
 }
 
@@ -494,7 +496,7 @@ test('サンプルを入れて試し、まとめて消す', async ({ page }) => 
   await expect(row(page, '歯ブラシ')).toContainText('今日');
   await page.getByRole('link', { name: '設定で消す' }).click();
   await page.getByRole('button', { name: 'サンプルを消す' }).click();
-  await nav(page, 'そろそろ');
+  await page.getByRole('button', { name: '戻る' }).click();
   await expect(page.getByText('まだ登録がありません。')).toBeVisible();
 });
 
@@ -568,4 +570,64 @@ test('外部に通信せず、押す部分と文字の大きさを守る', async
     expect(bad, path).toEqual([]);
   }
   expect(outside).toEqual([]);
+});
+
+test('今日の件数と残り具合を出し、種類で絞り込む', async ({ page }) => {
+  await expect(page.getByRole('heading', { name: 'いつかえた' })).toBeVisible();
+  await page.getByRole('button', { name: 'サンプルで試す' }).click();
+  await expect(page.getByRole('heading', { name: '今日は2件あります' })).toBeVisible();
+  await expect(page.getByText('次は1/19の炊飯器')).toBeVisible();
+  await expect(page.getByRole('img', { name: /残り具合：フィルター掃除 3日過ぎています、歯ブラシ 今日、炊飯器の保証 あと22日/ })).toBeVisible();
+
+  const pick = (name: string) => page.getByRole('group', { name: '絞り込み' }).getByRole('button', { name });
+  await expect(pick('すべて')).toHaveAttribute('aria-pressed', 'true');
+  await pick('保証').click();
+  await expect(page.getByRole('listitem')).toHaveText([/^炊飯器の保証/]);
+  await pick('周期なし').click();
+  await expect(page.getByRole('listitem')).toHaveText([/^除草剤/]);
+  // 詳細から戻っても、同じ絞り込みのまま
+  await row(page, '除草剤').getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'やった間隔' })).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: '今日、前回から95日' })).toBeVisible();
+  await page.getByRole('button', { name: '戻る' }).click();
+  await expect(page.getByRole('listitem')).toHaveText([/^除草剤/]);
+  await pick('交換・掃除').click();
+  await expect(page.getByRole('listitem')).toHaveText([/^フィルター掃除/, /^歯ブラシ/]);
+  await page.getByRole('button', { name: 'フィルター掃除を今日やった' }).click();
+  await expect(page.getByRole('button', { name: 'フィルター掃除は今日記録済み' })).toBeDisabled();
+  await expect(page.getByRole('heading', { name: '今日は1件あります' })).toBeVisible();
+});
+
+test('該当のない種類は、絞り込みに出さない', async ({ page }) => {
+  await addTask(page, '歯ブラシ', '2026-12-28', '日', '30');
+  await expect(page.getByRole('heading', { name: '今日はありません' })).toBeVisible();
+  await expect(page.getByRole('group', { name: '絞り込み' }).getByRole('button')).toHaveText(['すべて', '交換・掃除']);
+});
+
+test('幅320pxで文字を大きくしても、横にはみ出さない', async ({ page }) => {
+  const data = sample();
+  data.purchases[0]!.name = '寝室の空気清浄機（加湿つき）'.repeat(3);
+  data.tasks[0]!.name = 'フィルターの掃除とプレフィルターの水洗い'.repeat(3);
+  await load(page, serialize(data));
+  await page.getByRole('button', { name: '追加する' }).click();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const path of ['', 'things', 'add', 'add/task', 'settings', 'purchase/p1', 'purchase/p1/edit', 'task/t1', 'task/t3', 'task/t1/edit', 'licenses']) {
+    await page.goto(`./#/${path}`);
+    await page.waitForTimeout(50);
+    const bad = await page.evaluate(() => {
+      const out: string[] = [];
+      const check = (when: string) => {
+        if (document.documentElement.scrollWidth > innerWidth) out.push(`${when}：横にはみ出しています`);
+        for (const el of document.querySelectorAll<HTMLElement>('button, .btn, .card, .hero, .stats > div, .row-text, .segments span')) {
+          if (el.scrollWidth > el.clientWidth + 1 && !el.closest('.sr')) out.push(`${when}：切れています ${el.className} ${el.textContent!.slice(0, 20)}`);
+        }
+      };
+      check('ふつう');
+      const sizes = [...document.querySelectorAll<HTMLElement>('body *')].map((el) => [el, parseFloat(getComputedStyle(el).fontSize)] as const);
+      for (const [el, size] of sizes) el.style.fontSize = `${size * 1.3}px`;
+      check('1.3倍');
+      return out;
+    });
+    expect(bad, path).toEqual([]);
+  }
 });

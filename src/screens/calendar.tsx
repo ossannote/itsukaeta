@@ -1,11 +1,12 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../context';
+import { Icon } from '../icons';
 import { calendarRows, toIcs, type Alarm } from '../lib/ics';
 import { handOver } from '../lib/share';
 import { Dialog, Segments } from '../ui';
 
 /** カレンダー用ファイルの書き出し。rowKey があればその1件、なければ全部 */
-export function CalendarButton({ rowKey, text }: { rowKey?: string; text: string }) {
+export function CalendarButton({ rowKey, text, label, look = '' }: { rowKey?: string; text: string; /** text だけでは足りないときの、読み上げる名前 */ label?: string; look?: string }) {
   const { data, notify } = useApp();
   const [open, setOpen] = useState(false);
   const [alarm, setAlarm] = useState<Alarm>('none');
@@ -26,7 +27,8 @@ export function CalendarButton({ rowKey, text }: { rowKey?: string; text: string
   }
   return (
     <>
-      <button class="btn wide" type="button" disabled={!rows.length} onClick={() => setOpen(true)}>
+      <button class={`btn wide ${look}`} type="button" aria-label={label} disabled={!rows.length} onClick={() => setOpen(true)}>
+        <Icon name="cal" />
         {text}
       </button>
       {open && (

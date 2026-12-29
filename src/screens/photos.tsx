@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { formatLong, today } from '../lib/date';
 import { addPhoto, deletePhoto, loadImage, setPhotoKind } from '../lib/db';
+import { Icon } from '../icons';
 import { shrink } from '../lib/image';
 import { PHOTO_KINDS, photoKindText, type Photo, type PhotoKind } from '../lib/model';
 import { back, go } from '../lib/router';
@@ -68,17 +69,15 @@ function PhotoPicker(p: {
   }
 
   return (
-    <Section title="写真" count={`${p.count}枚`}>
+    <Section card title="写真" count={`${p.count}枚`}>
       <div class="thumbs">
         {p.children}
         <button class="thumb add" type="button" disabled={!!p.progress} onClick={() => setAsking(true)}>
-          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M16 4v24M4 16h24" />
-          </svg>
+          <Icon name="cam" size={26} />
           <span>写真を追加</span>
         </button>
       </div>
-      <p class="hint" role="status">
+      <p class="hint status" role="status">
         {p.progress}
       </p>
       <input
@@ -229,6 +228,7 @@ export function PhotoScreen({ id }: { id: string }) {
       <main class="page">
         <TopBar title={text}>
           <button class="btn danger" type="button" onClick={() => setAsk(true)}>
+            <Icon name="trash" size={20} />
             削除
           </button>
         </TopBar>
