@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-export type Tab = 'soon' | 'things' | 'add';
+export type Tab = 'soon' | 'things' | 'settings' | 'add';
 
 /** depth はこのアプリの中で何画面進んだか。0 なら「戻る」の行き先がない。y は次の画面へ進んだときの縦の位置 */
 interface Entry {

@@ -11,7 +11,7 @@ import { go, replace } from '../lib/router';
 import { hasSample, removeSample } from '../lib/sample';
 import { handOver } from '../lib/share';
 import { messageOf } from '../lib/store';
-import { Dialog, KV, Section, Stats, TopBar } from '../ui';
+import { Dialog, Head, KV, Nav, Section, Stats, TopBar } from '../ui';
 import { CalendarButton } from './calendar';
 import { backupAge, HomeScreenNote } from './soon';
 
@@ -75,7 +75,7 @@ export function SettingsScreen() {
   return (
     <>
       <main class="page">
-        <TopBar title="設定" />
+        <Head title="設定" />
         <section class="hero" aria-labelledby="backup">
           <h2 id="backup">バックアップ</h2>
           <p class="lead">{last ? (n > 0 ? `${n}日前` : '今日') : 'まだ書き出していません'}</p>
@@ -157,6 +157,7 @@ export function SettingsScreen() {
           </p>
         </Dialog>
       )}
+      <Nav current="settings" />
     </>
   );
 }
