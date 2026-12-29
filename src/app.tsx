@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { AppContext, type Pending } from './context';
 import { formatLong, formatShort, isDay, today, type Day } from './lib/date';
 import { deleteLog, putLog } from './lib/db';
-import { logsOf, nextDue, type Log, type Task } from './lib/model';
+import { logsOf, taskDue, type Log, type Task } from './lib/model';
 import { useRoute } from './lib/router';
 import { messageOf, requestPersistence, type Store } from './lib/store';
 import { watchUpdate } from './lib/update';
@@ -14,12 +14,12 @@ import { SoonScreen } from './screens/soon';
 import { ThingsScreen } from './screens/things';
 import { Dialog, Field } from './ui';
 
-type Toast = { text: string; carry?: boolean; log?: Log; task?: Task };
+type Toast = { text: string; carry?: boolean; log?: Log; task?: Task; /** この記録で在庫を減らした */ used?: boolean };
 
 export function App({ store }: { store: Store }) {
   const [data, setData] = useState(store.snapshot);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [asking, setAsking] = useState<{ task: Task; log?: Log; history?: boolean } | null>(null);
+  const [asking, setAsking] = useState<{ task: Task; log?: Log; used?: boolean; history?: boolean } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [update, setUpdate] = useState<(() => void) | null>(null);
   const busy = useRef(false);
@@ -39,18 +39,20 @@ export function App({ store }: { store: Store }) {
     return () => clearTimeout(t);
   }, [toast]);
 
-  async function record(task: Task, log: Log, fix = false) {
+  async function record(task: Task, log: Log, fix = false, usedBefore = false) {
     if (busy.current) return;
     busy.current = true;
     try {
-      await store.run((db) => putLog(db, log));
-      const last = logsOf(store.snapshot.logs, task.id)[0]!.doneOn;
-      const next = nextDue(last, task.cycle);
+      const used = (await store.run((db) => putLog(db, log))) || usedBefore;
+      const current = store.snapshot.tasks.find((t) => t.id === task.id) ?? task;
+      const next = taskDue(current, logsOf(store.snapshot.logs, task.id)[0])?.due;
+      const stock = !used ? '' : current.stock ? `在庫は残り${current.stock}個です。` : '在庫がなくなりました。';
       const when = log.doneOn === today() ? '今日の日付' : formatShort(log.doneOn, today());
       if (fix) return setToast({ text: '記録を直しました。' });
       setToast({
-        text: `「${task.name}」を${when}で記録しました。${next ? `次は${formatShort(next, today())}` : ''}`,
+        text: `「${task.name}」を${when}で記録しました。${next ? `次は${formatShort(next, today())}。` : ''}${stock}`,
         log,
+        used,
         task,
       });
       void requestPersistence();
@@ -64,9 +66,9 @@ export function App({ store }: { store: Store }) {
   const doneToday = (task: Task) =>
     void record(task, { id: crypto.randomUUID(), taskId: task.id, doneOn: today(), createdAt: Date.now() });
 
-  async function undo(log: Log, text = '記録を取り消しました。') {
+  async function undo(log: Log, restock = false, text = '記録を取り消しました。') {
     try {
-      await store.run((db) => deleteLog(db, log.id));
+      await store.run((db) => deleteLog(db, log.id, restock));
       setToast({ text });
     } catch (e) {
       setToast({ text: messageOf(e) });
@@ -120,10 +122,10 @@ export function App({ store }: { store: Store }) {
             </div>
             {toast.log && toast.task && (
               <div class="pair">
-                <button class="btn" type="button" onClick={() => setAsking({ task: toast.task!, log: toast.log! })}>
+                <button class="btn" type="button" onClick={() => setAsking({ task: toast.task!, log: toast.log!, used: toast.used })}>
                   別の日付にする
                 </button>
-                <button class="btn strong" type="button" onClick={() => void undo(toast.log!)}>
+                <button class="btn strong" type="button" onClick={() => void undo(toast.log!, toast.used)}>
                   取り消す
                 </button>
               </div>
@@ -139,14 +141,14 @@ export function App({ store }: { store: Store }) {
           fix={asking.history}
           onDelete={
             asking.history && data.logs.filter((l) => l.taskId === asking.task.id).length > 1
-              ? () => (setAsking(null), void undo(asking.log!, '記録を消しました。'))
+              ? () => (setAsking(null), void undo(asking.log!, false, '記録を消しました。'))
               : undefined
           }
           onCancel={() => setAsking(null)}
           onOk={(doneOn) => {
-            const { task, log, history } = asking;
+            const { task, log, used, history } = asking;
             setAsking(null);
-            void record(task, { ...(log ?? { id: crypto.randomUUID(), taskId: task.id, createdAt: Date.now() }), doneOn }, history);
+            void record(task, { ...(log ?? { id: crypto.randomUUID(), taskId: task.id, createdAt: Date.now() }), doneOn }, history, used);
           }}
         />
       )}

@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { useApp } from '../context';
 import { formatLong, isDay, today, type Day } from '../lib/date';
 import { createTask, deletePurchase, deleteTask, savePurchase, updateTask } from '../lib/db';
-import { LIMITS, logsOf, nextDue, normalizeUrl, warrantyUntil, type Cycle, type Purchase, type Task, type Unit, type Warranty } from '../lib/model';
+import { LIMITS, logsOf, nextDue, normalizeUrl, taskDue, warrantyUntil, type Cycle, type Purchase, type Task, type Unit, type Warranty } from '../lib/model';
 import { back, replace, useLeaveGuard } from '../lib/router';
 import { messageOf, requestPersistence } from '../lib/store';
 import { Dialog, Field, Segments, TextArea, TopBar } from '../ui';
@@ -308,7 +308,8 @@ function PurchaseForm({ purchase, top, draft, photoDraft }: { purchase?: Purchas
 function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: ComponentChildren; draft?: Draft; purchaseId?: string }) {
   const { data, store, notify } = useApp();
   const linkId = useId();
-  const latest: Day | undefined = task && logsOf(data.logs, task.id)[0]?.doneOn;
+  const last = task && logsOf(data.logs, task.id)[0];
+  const latest: Day | undefined = last?.doneOn;
   const linked = task ? task.purchaseId : purchaseId;
   const initial = {
     name: task?.name ?? '',
@@ -317,6 +318,9 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
     n: task?.cycle ? String(task.cycle.n) : task ? '' : '1',
     purchaseId: data.purchases.some((p) => p.id === linked) ? linked! : '',
     memo: task?.memo ?? '',
+    part: task?.part ?? '',
+    partUrl: task?.partUrl ?? '',
+    stock: task?.stock != null ? String(task.stock) : '',
   };
   const { f, set, dirty } = useInputs(initial, draft);
   const [errors, setErrors] = useState<Errors>({});
@@ -324,10 +328,18 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
   const n = toInt(f.n);
   const okN = n !== null && n >= 1 && n <= LIMITS.cycle;
   const cycle: Cycle = f.unit !== 'none' && okN ? { n, unit: f.unit } : null;
-  const next = isDay(f.lastOn) ? nextDue(f.lastOn, cycle) : null;
+  // 入力の途中で空にしても閉じないよう、開いたときの内容で決める
+  const [partOpen] = useState(!!(f.part || f.partUrl || f.stock));
+  const stock = f.stock.trim() ? toInt(f.stock) : null;
+  const badStock = !!f.stock.trim() && (stock === null || stock > LIMITS.stock);
+  // 編集では、延期も含めた次の予定を見せる
+  const next = task ? (taskDue({ ...task, cycle }, last)?.due ?? null) : isDay(f.lastOn) ? nextDue(f.lastOn, cycle) : null;
 
   async function submit() {
+    const partUrl = normalizeUrl(f.partUrl);
     const found: Errors = {
+      partUrl: partUrl === null ? 'http または https で始まるURLを入れてください。' : undefined,
+      stock: badStock ? `0〜${LIMITS.stock}の数字を入れてください。` : undefined,
       name: f.name.trim() ? undefined : '名前を入れてください。',
       lastOn: !isDay(f.lastOn) ? '前回の日付を入れてください。' : f.lastOn > today() ? '未来の日付は記録できません。' : undefined,
       n:
@@ -340,7 +352,7 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
               : undefined,
     };
     setErrors(found);
-    if (Object.values(found).some(Boolean)) return;
+    if (Object.values(found).some(Boolean) || partUrl === null) return;
     const now = Date.now();
     const item: Task = {
       id: task?.id ?? crypto.randomUUID(),
@@ -348,6 +360,10 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
       cycle,
       memo: f.memo.trim(),
       purchaseId: f.purchaseId || null,
+      part: f.part.trim(),
+      partUrl,
+      stock,
+      postponed: task?.postponed ?? null,
       createdAt: task?.createdAt ?? now,
       updatedAt: now,
     };
@@ -412,6 +428,25 @@ function TaskForm({ task, top, draft, purchaseId }: { task?: Task; top?: Compone
           ))}
         </select>
       </div>
+      <details open={partOpen || !!errors.partUrl || !!errors.stock || undefined}>
+        <summary>
+          交換品（なくても可）
+          <span class="hint block">品番、購入先のURL、在庫の数</span>
+        </summary>
+        <div class="stack">
+          <Field label="品番・商品名" maxLength={LIMITS.text} value={f.part} onValue={set('part')} autocomplete="off" spellcheck={false} />
+          <Field label="購入先のURL" type="url" inputMode="url" maxLength={LIMITS.url} value={f.partUrl} onValue={set('partUrl')} error={errors.partUrl} autocomplete="off" autocapitalize="none" placeholder="https://" />
+          <Field
+            label="在庫の数"
+            inputMode="numeric"
+            maxLength={4}
+            value={f.stock}
+            onValue={set('stock')}
+            error={errors.stock}
+            hint="入れておくと、「今日やった」で1つ減ります。空欄なら数えません。"
+          />
+        </div>
+      </details>
       <TextArea label="メモ" maxLength={LIMITS.memo} value={f.memo} onValue={set('memo')} />
       {task && <p class="hint">やった日付は、前の画面の「履歴」の「直す」で変えられます。</p>}
     </FormFrame>

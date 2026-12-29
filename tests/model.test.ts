@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { averageInterval, byDistance, nextDue, normalizeUrl, remaining, remainingText, search, searchTasks, soon, warrantyUntil } from '../src/lib/model';
+import { averageInterval, byDistance, nextDue, normalizeUrl, remaining, remainingText, search, searchTasks, soon, taskDue, warrantyUntil } from '../src/lib/model';
 import { log, purchase, task } from './fixtures';
 
 const now = '2026-12-28';
@@ -50,6 +50,23 @@ describe('そろそろの一覧', () => {
     expect(soon(data, now).free.map((r) => r.task.id)).toEqual(['older', 'free']);
   });
   it('保証期間から最終日を計算する', () => expect(warrantyUntil(data.purchases[2]!)).toBe('2027-01-19'));
+});
+
+describe('延期', () => {
+  const last = log('a', 't', '2026-12-01');
+  const t = (until: string, logId = 'a', n = 10) => task('t', { cycle: { n, unit: 'day' }, postponed: { logId, until } });
+  it('延期した日が次の予定になる', () => {
+    expect(taskDue(t('2026-12-25'), last)).toEqual({ due: '2026-12-25', original: '2026-12-11', postponed: true });
+  });
+  it('別の記録への延期や、もとの予定より前の延期は効かない', () => {
+    expect(taskDue(t('2026-12-25', 'old'), last)).toMatchObject({ due: '2026-12-11', postponed: false });
+    expect(taskDue(t('2026-12-25', 'a', 60), last)).toMatchObject({ due: '2027-01-30', postponed: false });
+  });
+  it('一覧の並びにも効く', () => {
+    const data = { purchases: [], tasks: [t('2026-12-25')], logs: [last], photos: [] };
+    expect(soon(data, now).due[0]!.due).toBe('2026-12-25');
+  });
+  it('周期なしには予定がない', () => expect(taskDue(task('t', { postponed: { logId: 'a', until: '2026-12-25' } }), last)).toBeNull());
 });
 
 describe('期限の遠さで分ける', () => {

@@ -20,6 +20,10 @@ export const task = (id: string, o: Partial<Task> = {}): Task => ({
   cycle: null,
   memo: '',
   purchaseId: null,
+  part: '',
+  partUrl: '',
+  stock: null,
+  postponed: null,
   createdAt: 1,
   updatedAt: 1,
   ...o,
@@ -60,9 +64,9 @@ export const sample = (): Data => ({
     purchase('p3'),
   ],
   tasks: [
-    task('t1', { cycle: { n: 2, unit: 'week' }, purchaseId: 'p1', memo: 'メモ' }),
+    task('t1', { cycle: { n: 2, unit: 'week' }, purchaseId: 'p1', memo: 'メモ', part: 'F-20', partUrl: 'https://example.com/f', stock: 2 }),
     task('t2', { cycle: { n: 1, unit: 'month' } }),
-    task('t3', { cycle: { n: 90, unit: 'day' } }),
+    task('t3', { cycle: { n: 90, unit: 'day' }, stock: 0, postponed: { logId: 'l4', until: '2026-12-30' } }),
     task('t4'),
   ],
   logs: [

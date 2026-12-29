@@ -23,16 +23,28 @@ export function sampleData(now: Day, createdAt: number): Data {
   });
   const tasks: Task[] = [];
   const logs: Data['logs'] = [];
-  const task = (id: string, name: string, cycle: Cycle, dates: Day[], purchaseId: string | null = null, memo = '') => {
-    tasks.push({ id: SAMPLE_PREFIX + id, name, cycle, memo, purchaseId: purchaseId && SAMPLE_PREFIX + purchaseId, ...base });
+  const task = (id: string, name: string, cycle: Cycle, dates: Day[], purchaseId: string | null = null, more: Partial<Task> = {}) => {
+    tasks.push({
+      id: SAMPLE_PREFIX + id,
+      name,
+      cycle,
+      memo: '',
+      purchaseId: purchaseId && SAMPLE_PREFIX + purchaseId,
+      part: '',
+      partUrl: '',
+      stock: null,
+      postponed: null,
+      ...base,
+      ...more,
+    });
     dates.forEach((doneOn, i) => logs.push({ id: `${SAMPLE_PREFIX}${id}-${i}`, taskId: SAMPLE_PREFIX + id, doneOn, createdAt }));
   };
   const ago = (n: number) => addDays(now, -n);
 
   task('filter', 'フィルター掃除', { n: 2, unit: 'week' }, [ago(17), ago(34), ago(48), ago(65)], 'purifier');
   task('brush', '歯ブラシ', { n: 30, unit: 'day' }, [ago(30), ago(63)]);
-  task('water', '浄水カートリッジ', { n: 90, unit: 'day' }, [ago(51)], null, '替えの型番：SW-3（架空）');
-  task('weed', '除草剤', null, [ago(95), ago(210)], null, '庭の北側');
+  task('water', '浄水カートリッジ', { n: 90, unit: 'day' }, [ago(51)], null, { part: 'SW-3（架空）', partUrl: 'https://example.com/', stock: 1 });
+  task('weed', '除草剤', null, [ago(95), ago(210)], null, { memo: '庭の北側' });
   return {
     purchases: [
       purchase('purifier', {
