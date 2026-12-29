@@ -16,7 +16,9 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(({ page }) => expect((page as any).errors).toEqual([]));
 
-const nav = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name }).click();
+// 「設定」は下のナビではなく、右上の丸いボタンにある
+const nav = (page: Page, name: string) =>
+  (name === '設定' ? page.locator('header') : page.getByRole('navigation')).getByRole('link', { name }).click();
 const row = (page: Page, name: string) => page.getByRole('listitem').filter({ hasText: name });
 
 async function addTask(page: Page, name: string, lastOn: string, unit: string, n?: string) {
@@ -494,8 +496,7 @@ test('サンプルを入れて試し、まとめて消す', async ({ page }) => 
   await expect(row(page, '歯ブラシ')).toContainText('今日');
   await page.getByRole('link', { name: '設定で消す' }).click();
   await page.getByRole('button', { name: 'サンプルを消す' }).click();
-  await expect(page.getByRole('navigation').getByRole('link', { name: '設定' })).toHaveAttribute('aria-current', 'page');
-  await nav(page, 'そろそろ');
+  await page.getByRole('button', { name: '戻る' }).click();
   await expect(page.getByText('まだ登録がありません。')).toBeVisible();
 });
 

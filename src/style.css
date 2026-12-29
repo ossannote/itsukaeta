@@ -111,7 +111,8 @@ button {
 .head {
   display: flex;
   align-items: center;
-  min-height: 44px;
+  justify-content: space-between;
+  gap: 12px;
   padding-left: 4px;
 }
 .head p {
@@ -976,9 +977,9 @@ th:first-child {
 }
 .nav {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr 56px;
+  grid-template-columns: 1fr 56px 1fr;
   align-items: center;
-  padding: 0 calc(max(env(safe-area-inset-right, 0px), 50vw - 320px) + 16px) var(--safe-b)
+  padding: 0 max(env(safe-area-inset-right, 0px), calc(50vw - 320px)) var(--safe-b)
     max(env(safe-area-inset-left, 0px), calc(50vw - 320px));
 }
 .nav a {

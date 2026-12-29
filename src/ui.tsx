@@ -5,14 +5,17 @@ import { iconFor } from './lib/icon';
 import { remainingText, type Remaining } from './lib/model';
 import { back, go, type Tab } from './lib/router';
 
-/** 下のナビから開く画面の見出し */
-export function Head(p: { title: string; sub?: string }) {
+/** 「そろそろ」と「買ったもの」の見出し。右上から設定へ */
+export function Head(p: { title: string; sub: string }) {
   return (
     <header class="head">
       <div>
-        {p.sub && <p>{p.sub}</p>}
+        <p>{p.sub}</p>
         <h1>{p.title}</h1>
       </div>
+      <a class="round" href="#/settings" aria-label="設定" onClick={(e) => (e.preventDefault(), go('settings'))}>
+        <Icon name="gear" />
+      </a>
     </header>
   );
 }
@@ -264,9 +267,8 @@ export function Dialog(p: { title: string; children?: ComponentChildren; ok: str
 
 const tabs: { tab: Tab; path: string; text: string; icon: IconName }[] = [
   { tab: 'soon', path: '', text: 'そろそろ', icon: 'clock' },
-  { tab: 'things', path: 'things', text: '買ったもの', icon: 'box' },
-  { tab: 'settings', path: 'settings', text: '設定', icon: 'gear' },
   { tab: 'add', path: 'add', text: '登録', icon: 'plus' },
+  { tab: 'things', path: 'things', text: '買ったもの', icon: 'box' },
 ];
 
 export function Nav({ current }: { current: Tab }) {
