@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { libraries, own } from 'virtual:licenses';
 import { useApp } from '../context';
+import { Icon } from '../icons';
 import { additions, exportFile, parseFile, restore } from '../lib/backup';
 import { daysBetween, formatLong, today } from '../lib/date';
 import { setLastBackup } from '../lib/db';
@@ -10,7 +11,7 @@ import { go, replace } from '../lib/router';
 import { hasSample, removeSample } from '../lib/sample';
 import { handOver } from '../lib/share';
 import { messageOf } from '../lib/store';
-import { Dialog, KV, Nav, Plate, Section, TopBar } from '../ui';
+import { Dialog, KV, Section, Stats, TopBar } from '../ui';
 import { CalendarButton } from './calendar';
 import { backupAge, HomeScreenNote } from './soon';
 
@@ -74,31 +75,19 @@ export function SettingsScreen() {
   return (
     <>
       <main class="page">
-        <Plate title="設定" sub="データの控えとアプリの情報" />
-        <Section title="バックアップ">
-          <KV
-            rows={[
-              [
-                '最終',
-                <>
-                  {last ? (
-                    <>
-                      <strong>{n > 0 ? `${n}日前` : '今日'}</strong>（{formatLong(last)}）
-                    </>
-                  ) : (
-                    'まだ書き出していません'
-                  )}
-                  {age !== null && <span class="hint block">30日以上たっています。書き出しをおすすめします。</span>}
-                </>,
-              ],
-              ['件数', `買ったもの${data.purchases.length}、くり返すこと${data.tasks.length}、記録${data.logs.length}、写真${data.photos.length}${size ? `（約${size}）` : ''}`],
-            ]}
-          />
-          <div class="pair gap">
-            <button class="btn fill" type="button" disabled={!!working} onClick={() => void save()}>
+        <TopBar title="設定" />
+        <section class="hero" aria-labelledby="backup">
+          <h2 id="backup">バックアップ</h2>
+          <p class="lead">{last ? (n > 0 ? `${n}日前` : '今日') : 'まだ書き出していません'}</p>
+          {last && <p>（{formatLong(last)}）</p>}
+          {age !== null && <p>30日以上たっています。書き出しをおすすめします。</p>}
+          <div class="pair">
+            <button class="btn white" type="button" disabled={!!working} onClick={() => void save()}>
+              <Icon name="up" size={20} />
               書き出す
             </button>
-            <button class="btn" type="button" disabled={!!working} onClick={() => input.current!.click()}>
+            <button class="btn deep" type="button" disabled={!!working} onClick={() => input.current!.click()}>
+              <Icon name="down" size={20} />
               読み込む
             </button>
           </div>
@@ -113,26 +102,34 @@ export function SettingsScreen() {
               void choose(file).finally(() => input.current && (input.current.value = ''));
             }}
           />
-          <p class="hint gap" role="status">
+          <p class="status" role="status">
             {working}
           </p>
-          <p class="hint">
-            写真があるときは、写真も入ったZIPファイルになります。データはこの端末の中だけにあります。Safariの「履歴とWebサイトデータを消去」や端末の故障、アプリの削除で消えることがあります。書き出したファイルを別の場所に残してください。
-          </p>
-          {needsHomeScreen() && <HomeScreenNote />}
-        </Section>
-        <Section title="カレンダー">
+        </section>
+        <Stats
+          rows={[
+            { label: '買ったもの', value: data.purchases.length, icon: 'box' },
+            { label: 'くり返すこと', value: data.tasks.length, icon: 'loop' },
+            { label: '記録', value: data.logs.length, icon: 'check' },
+            { label: size ? `写真\n約${size}` : '写真', value: data.photos.length, icon: 'cam' },
+          ]}
+        />
+        <p class="hint">
+          写真があるときは、写真も入ったZIPファイルになります。データはこの端末の中だけにあります。Safariの「履歴とWebサイトデータを消去」や端末の故障、アプリの削除で消えることがあります。書き出したファイルを別の場所に残してください。
+        </p>
+        {needsHomeScreen() && <HomeScreenNote />}
+        <Section card title="カレンダー">
           <p class="hint">保証の最終日と次の交換日を、カレンダーに入れるファイル（.ics）にします。</p>
           <div class="gap">
             <CalendarButton text="カレンダー用に書き出す" />
           </div>
         </Section>
         {hasSample(data) && (
-          <Section title="サンプル">
+          <Section card title="サンプル">
             <RemoveSampleButton />
           </Section>
         )}
-        <Section title="アプリの情報">
+        <Section card title="アプリの情報">
           <KV
             rows={[
               ['保存状態', persisted === null ? '確認できません' : persisted ? '消されにくい保存：許可済み' : '通常の保存（空き容量が少ないと消えることがあります）'],
@@ -153,7 +150,6 @@ export function SettingsScreen() {
           />
         </Section>
       </main>
-      <Nav current="settings" />
       {ready && (
         <Dialog title="書き出す準備ができました" ok="保存先を選ぶ" onOk={() => void save(ready)} onCancel={() => setReady(null)}>
           <p>
@@ -169,7 +165,7 @@ export function RemoveSampleButton() {
   const { store, notify } = useApp();
   return (
     <button
-      class="btn wide"
+      class="btn danger wide"
       type="button"
       onClick={() =>
         store.run(removeSample).then(
@@ -178,6 +174,7 @@ export function RemoveSampleButton() {
         )
       }
     >
+      <Icon name="trash" />
       サンプルを消す
     </button>
   );
@@ -227,14 +224,16 @@ export function ImportScreen() {
     <>
       <main class="page">
         <TopBar title="読み込みの確認" />
-        <KV
-          rows={[
-            ['ファイル', <span class="memo">{fileName}</span>],
-            ['書き出し日', formatLong(today(new Date(backup.exportedAt)))],
-            ['形式', `第${backup.format}版`],
-          ]}
-        />
-        <Section title="件数">
+        <div class="card">
+          <KV
+            rows={[
+              ['ファイル', <span class="memo">{fileName}</span>],
+              ['書き出し日', formatLong(today(new Date(backup.exportedAt)))],
+              ['形式', `第${backup.format}版`],
+            ]}
+          />
+        </div>
+        <Section card title="件数">
           <table>
             <thead>
               <tr>
@@ -256,7 +255,7 @@ export function ImportScreen() {
             </tbody>
           </table>
         </Section>
-        <fieldset class="choices">
+        <fieldset class="card choices">
           <legend>読み込み方</legend>
           <label>
             <input type="radio" name="mode" checked={mode === 'add'} onChange={() => setMode('add')} />
@@ -304,10 +303,10 @@ export function LicensesScreen() {
   return (
     <main class="page">
       <TopBar title="ライセンス" />
-      <Section title="いつかえた">
+      <Section card title="いつかえた">
         <pre>{own}</pre>
       </Section>
-      <Section title="使用ライブラリ" count={`${libraries.length}件`}>
+      <Section card title="使用ライブラリ" count={`${libraries.length}件`}>
         {libraries.map((l) => (
           <details key={l.name}>
             <summary>

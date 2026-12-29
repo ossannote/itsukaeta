@@ -213,6 +213,24 @@ export function soon(data: Data, now: Day): { due: DueRow[]; free: FreeRow[] } {
   return { due, free };
 }
 
+/** 残りの割合（0〜1）。from から due までのうち、まだ残っている分 */
+export function leftRatio(from: Day, due: Day, now: Day): number {
+  const total = daysBetween(from, due);
+  if (total <= 0) return 0;
+  return Math.min(1, Math.max(0, daysBetween(now, due) / total));
+}
+
+/** 作業は前回から次の予定まで、保証は購入日から最終日までで割る */
+export const dueRatio = (r: DueRow, now: Day): number => leftRatio(r.kind === 'task' ? r.lastOn : r.purchase.purchasedOn, r.due, now);
+
+/** 直近の「やった間隔」を古い順に返す。logs は新しい順。day はその間隔が終わった日 */
+export function recentIntervals(logs: Pick<Log, 'doneOn'>[], max: number): { day: Day; days: number }[] {
+  return logs
+    .slice(0, max)
+    .flatMap((l, i) => (logs[i + 1] ? [{ day: l.doneOn, days: daysBetween(logs[i + 1]!.doneOn, l.doneOn) }] : []))
+    .reverse();
+}
+
 /** この日数より先のものは「それ以降」として畳む */
 export const NEAR_DAYS = 30;
 

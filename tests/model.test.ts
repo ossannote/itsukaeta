@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { averageInterval, byDistance, nextDue, normalizeUrl, remaining, remainingText, search, searchTasks, soon, taskDue, warrantyUntil } from '../src/lib/model';
+import { averageInterval, byDistance, dueRatio, leftRatio, nextDue, normalizeUrl, recentIntervals, remaining, remainingText, search, searchTasks, soon, taskDue, warrantyUntil } from '../src/lib/model';
 import { log, purchase, task } from './fixtures';
 
 const now = '2026-12-28';
@@ -137,5 +137,46 @@ describe('説明書のURL', () => {
     expect(normalizeUrl('javascript:alert(1)')).toBeNull();
     expect(normalizeUrl('data:text/html,x')).toBeNull();
     expect(normalizeUrl('https://')).toBeNull();
+  });
+});
+
+describe('残りの割合', () => {
+  it('始まりは1、期限の日は0', () => {
+    expect(leftRatio('2026-12-28', '2027-01-07', now)).toBe(1);
+    expect(leftRatio('2026-12-23', '2027-01-02', now)).toBe(0.5);
+    expect(leftRatio('2026-12-18', now, now)).toBe(0);
+  });
+  it('0〜1の範囲に収める', () => {
+    expect(leftRatio('2026-12-01', '2026-12-20', now)).toBe(0);
+    expect(leftRatio('2027-01-10', '2027-01-20', now)).toBe(1);
+    expect(leftRatio('2027-01-20', '2027-01-20', now)).toBe(0);
+    expect(leftRatio('2027-02-01', '2027-01-20', now)).toBe(0);
+  });
+  it('作業は前回の日から、保証は購入日から数える。延期も含める', () => {
+    const data = {
+      purchases: [purchase('p', { purchasedOn: '2026-12-08', warranty: { kind: 'until', until: '2027-01-07' } })],
+      tasks: [task('t', { cycle: { n: 10, unit: 'day' }, postponed: { logId: 'a', until: '2027-01-06' } })],
+      logs: [log('a', 't', '2026-12-16')],
+      photos: [],
+    };
+    expect(soon(data, now).due.map((r) => [r.key, dueRatio(r, now)])).toEqual([
+      ['t-t', 9 / 21],
+      ['w-p', 10 / 30],
+    ]);
+  });
+});
+
+describe('直近のやった間隔', () => {
+  const logs = ['2026-12-11', '2026-11-24', '2026-11-10', '2026-10-24', '2026-10-01'].map((doneOn) => ({ doneOn }));
+  it('新しい3回を、古い順に返す', () => {
+    expect(recentIntervals(logs, 3)).toEqual([
+      { day: '2026-11-10', days: 17 },
+      { day: '2026-11-24', days: 14 },
+      { day: '2026-12-11', days: 17 },
+    ]);
+  });
+  it('記録が足りなければ、ある分だけ返す', () => {
+    expect(recentIntervals(logs.slice(0, 2), 3)).toEqual([{ day: '2026-12-11', days: 17 }]);
+    expect(recentIntervals(logs.slice(0, 1), 3)).toEqual([]);
   });
 });

@@ -122,10 +122,10 @@ export function App({ store }: { store: Store }) {
             </div>
             {toast.log && toast.task && (
               <div class="pair">
-                <button class="btn" type="button" onClick={() => setAsking({ task: toast.task!, log: toast.log!, used: toast.used })}>
+                <button class="btn clear" type="button" onClick={() => setAsking({ task: toast.task!, log: toast.log!, used: toast.used })}>
                   別の日付にする
                 </button>
-                <button class="btn strong" type="button" onClick={() => void undo(toast.log!, toast.used)}>
+                <button class="btn white" type="button" onClick={() => void undo(toast.log!, toast.used)}>
                   取り消す
                 </button>
               </div>

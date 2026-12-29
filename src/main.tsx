@@ -10,7 +10,7 @@ function fail(text: string) {
     <main class="page">
       <h1 class="solo">いつかえた</h1>
       <p>{text}</p>
-      <button class="btn" type="button" onClick={() => location.reload()}>
+      <button class="btn fill" type="button" onClick={() => location.reload()}>
         開き直す
       </button>
     </main>,

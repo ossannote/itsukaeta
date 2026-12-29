@@ -1,10 +1,11 @@
 import { useState } from 'preact/hooks';
 import { useApp } from '../context';
+import { Icon } from '../icons';
 import { formatShort } from '../lib/date';
-import { remaining, search, searchTasks, warrantyUntil, type Purchase } from '../lib/model';
+import { leftRatio, remaining, search, searchTasks, warrantyUntil, type Purchase } from '../lib/model';
 import { go } from '../lib/router';
 import { TaskRow } from './soon';
-import { DueCell, Field, Nav, Plate, Row, Section } from '../ui';
+import { Head, ItemIcon, Left, Nav, Row, SearchField, Section } from '../ui';
 
 /** 詳細から戻ったときに同じ検索結果を見せるため、画面の外に持つ */
 let lastQuery = '';
@@ -23,14 +24,14 @@ export function ThingsScreen() {
   const active = items.filter((x) => x.until && x.until >= data.now).sort(byDue);
   const expired = items.filter((x) => x.until && x.until < data.now).sort((a, b) => -byDue(a, b));
   const unknown = items.filter((x) => !x.until).sort((a, b) => (a.p.purchasedOn < b.p.purchasedOn ? 1 : -1));
-  const maker = (p: Purchase) => [p.maker, p.model].filter(Boolean).join('・');
+  const maker = (p: Purchase) => [p.maker, p.model].filter(Boolean).join(' ');
 
-  const group = (title: string, list: typeof items, cell: (until: string | null) => preact.ComponentChild, sub: (x: (typeof items)[0]) => string) =>
+  const group = (title: string, list: typeof items, look: (x: (typeof items)[0]) => Pick<Parameters<typeof Row>[0], 'left' | 'tone' | 'sub' | 'gauge'>, gray = false) =>
     list.length > 0 && (
       <Section title={title} count={`${list.length}件`}>
-        <ul class="rows">
+        <ul class="card rows">
           {list.map((x) => (
-            <Row key={x.p.id} href={`purchase/${x.p.id}`} cell={cell(x.until)} title={x.p.name} sub={sub(x)} />
+            <Row key={x.p.id} href={`purchase/${x.p.id}`} icon={<ItemIcon name={x.p.name} kind="purchase" big gray={gray} />} title={x.p.name} {...look(x)} />
           ))}
         </ul>
       </Section>
@@ -39,15 +40,11 @@ export function ThingsScreen() {
   return (
     <>
       <main class="page">
-        <Plate title="買ったもの" sub="家電などの保証と控え">
-          <strong>{data.purchases.length}件</strong>
-        </Plate>
+        <Head title="買ったもの" sub={`${data.purchases.length}件`} />
         {data.purchases.length + data.tasks.length > 0 && (
-          <Field
+          <SearchField
             label="さがす（買ったもの・くり返すこと）"
-            type="search"
-            autocomplete="off"
-            autocapitalize="none"
+            placeholder="名前・メーカー・型番・メモ"
             value={query}
             onValue={(v) => setQuery((lastQuery = v))}
           />
@@ -58,28 +55,32 @@ export function ThingsScreen() {
           </p>
         )}
         {!data.purchases.length && !searching && (
-          <div class="empty">
+          <div class="card stack">
             <p>買ったものを登録すると、保証の期限や型番をここで確かめられます。</p>
             <button class="btn fill wide" type="button" onClick={() => go('add')}>
+              <Icon name="plus" />
               登録する
             </button>
           </div>
         )}
-        {group('保証期間中', active, (u) => <DueCell r={remaining(u!, data.now)} />, (x) => maker(x.p) || `${formatShort(x.until!, data.now)}まで`)}
+        {group('保証期間中', active, ({ p, until }) => ({
+          left: <Left r={remaining(until!, data.now)} />,
+          tone: 'act',
+          sub: maker(p) || `${formatShort(until!, data.now)}まで`,
+          gauge: leftRatio(p.purchasedOn, until!, data.now),
+        }))}
         {group(
           '保証が切れたもの',
           expired,
-          () => <DueCell r={{ lead: '保証', main: '終了', tail: '' }} />,
-          (x) => [maker(x.p), `${formatShort(x.until!, data.now)}まで`].filter(Boolean).join('・'),
+          ({ p, until }) => ({ left: '終了', sub: [maker(p), `${formatShort(until!, data.now)}まで`].filter(Boolean).join('、') }),
+          true,
         )}
-        {group('保証の記録なし', unknown, () => <DueCell r={{ lead: '保証', main: '―', tail: '' }} />, (x) =>
-          [maker(x.p), `${formatShort(x.p.purchasedOn, data.now)}に購入`].filter(Boolean).join('・'),
-        )}
+        {group('保証の記録なし', unknown, ({ p }) => ({ sub: [maker(p), `${formatShort(p.purchasedOn, data.now)}に購入`].filter(Boolean).join('、') }))}
         {tasks.length > 0 && (
           <Section title="くり返すこと" count={`${tasks.length}件`}>
-            <ul class="rows">
+            <ul class="card rows">
               {tasks.map((t) => (
-                <TaskRow key={t.id} task={t} />
+                <TaskRow key={t.id} task={t} sub={data.purchases.find((p) => p.id === t.purchaseId)?.name} />
               ))}
             </ul>
           </Section>

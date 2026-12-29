@@ -1,15 +1,17 @@
 import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { useApp } from '../context';
+import { Icon } from '../icons';
 import { addDays, addMonths, daysBetween, formatLong, formatShort, isDay, type Day } from '../lib/date';
 import { changeStock, postpone, type DB } from '../lib/db';
-import { averageInterval, cycleText, LIMITS, logsOf, remaining, remainingText, taskDue, warrantyUntil } from '../lib/model';
+import { iconFor } from '../lib/icon';
+import { averageInterval, cycleText, leftRatio, LIMITS, logsOf, recentIntervals, remaining, remainingText, taskDue, warrantyUntil, type Log, type Task } from '../lib/model';
 import { go, replace } from '../lib/router';
 import { messageOf } from '../lib/store';
-import { Dialog, Field, KV, Section, TopBar } from '../ui';
+import { Dialog, EditButton, Field, Gauge, ItemIcon, KV, Left, Row, Section, Stats, TopBar } from '../ui';
 import { CalendarButton } from './calendar';
 import { PhotoSection } from './photos';
-import { TaskRow } from './soon';
+import { DoneButton, TaskNotes } from './soon';
 
 export function Missing() {
   return (
@@ -30,70 +32,125 @@ export function PurchaseDetail({ id }: { id: string }) {
   const until = warrantyUntil(p);
   const r = until && remaining(until, data.now);
   const tasks = data.tasks.filter((t) => t.purchaseId === id);
-  const rows: [string, ComponentChildren][] = [
-    [
-      '保証',
-      r ? (
-        <>
-          <strong>{r.state === 'over' ? '終了しています' : r.state === 'today' ? '今日まで' : remainingText(r)}</strong>
-          <br />
-          {formatLong(until)}まで
-        </>
-      ) : (
-        '記録なし'
-      ),
-    ],
-    ['購入日', formatLong(p.purchasedOn)],
-  ];
+  const rows: [string, ComponentChildren][] = [['購入日', formatLong(p.purchasedOn)]];
   if (p.maker) rows.push(['メーカー', p.maker]);
   if (p.model) rows.push(['型番', <span class="selectable">{p.model}</span>]);
   if (p.shop) rows.push(['購入店', p.shop]);
-  if (p.manualUrl) {
-    rows.push([
-      '説明書',
-      <a class="tap" href={p.manualUrl} target="_blank" rel="noopener noreferrer">
-        説明書を開く
-      </a>,
-    ]);
-  }
   if (p.memo) rows.push(['メモ', <span class="memo">{p.memo}</span>]);
+  const live = !!r && r.state !== 'over';
 
   return (
     <main class="page">
       <TopBar title={p.name}>
-        <button class="btn" type="button" onClick={() => go(`purchase/${id}/edit`)}>
-          編集
-        </button>
+        <EditButton href={`purchase/${id}/edit`} />
       </TopBar>
-      <KV rows={rows} />
-      <PhotoSection purchaseId={id} />
-      <Section title="この家電の作業" count={`${tasks.length}件`}>
+      <section class="hero" aria-label="保証">
+        <p>{live ? '保証の残り' : '保証'}</p>
+        <p class="big">
+          {!r ? (
+            '記録なし'
+          ) : r.state === 'over' ? (
+            '終了しています'
+          ) : r.state === 'today' ? (
+            '今日まで'
+          ) : (
+            <>
+              <span class="sr">{r.lead}</span>
+              {r.main}
+            </>
+          )}
+        </p>
+        {until && (
+          <>
+            <Gauge ratio={leftRatio(p.purchasedOn, until, data.now)} />
+            <p>{formatLong(until)}まで</p>
+          </>
+        )}
+      </section>
+      <Section card title="この家電の作業" hideTitle>
         {tasks.length > 0 && (
           <ul class="rows">
-            {tasks.map((t) => {
-              const logs = logsOf(data.logs, t.id);
-              const average = averageInterval(logs);
-              return (
-                <TaskRow
-                  key={t.id}
-                  task={t}
-                  sub={
-                    <>
-                      <span class="line">{cycleText(t.cycle)}</span>
-                      {average !== null && <span class="line">実際は平均{average}日</span>}
-                    </>
-                  }
-                />
-              );
-            })}
+            {tasks.map((t) => (
+              <LinkedTaskRow key={t.id} task={t} />
+            ))}
           </ul>
         )}
-        <button class="btn wide gap" type="button" onClick={() => go(`add/task/${id}`)}>
+        <button class="btn wide" type="button" onClick={() => go(`add/task/${id}`)}>
+          <Icon name="plus" />
           この家電の作業を追加
         </button>
       </Section>
-      {until && until >= data.now && <CalendarButton rowKey={`w-${id}`} text="保証の最終日をカレンダー用に書き出す" />}
+      <div class="card">
+        <KV rows={rows} />
+      </div>
+      <PhotoSection purchaseId={id} />
+      {(p.manualUrl || live) && (
+        <div class="tiles">
+          {p.manualUrl && (
+            <a class="btn tile" href={p.manualUrl} target="_blank" rel="noopener noreferrer" aria-label="説明書を開く">
+              <Icon name="book" />
+              説明書
+            </a>
+          )}
+          {live && <CalendarButton rowKey={`w-${id}`} text="カレンダー" label="保証の最終日をカレンダー用に書き出す" look="tile" />}
+        </div>
+      )}
     </main>
+  );
+}
+
+/** 家電の詳細に出す作業の1行。周期と、実際の平均間隔を添える */
+function LinkedTaskRow({ task }: { task: Task }) {
+  const { data } = useApp();
+  const logs = logsOf(data.logs, task.id);
+  const average = averageInterval(logs);
+  const lastOn = logs[0]?.doneOn ?? data.now;
+  const next = taskDue(task, logs[0]);
+  const r = next && remaining(next.due, data.now);
+  const due = !!r && r.state !== 'ahead';
+  const n = daysBetween(lastOn, data.now);
+  return (
+    <Row
+      href={`task/${task.id}`}
+      icon={<ItemIcon name={task.name} kind="task" big />}
+      title={task.name}
+      sub={
+        <>
+          <strong class={`line ${due ? 'alert' : ''}`}>{r ? remainingText(r) : n ? `前回から${n}日` : '前回 今日'}</strong>
+          <TaskNotes task={task} first={`${cycleText(task.cycle)}${average === null ? '' : `、実際は平均${average}日`}`} />
+        </>
+      }
+      action={<DoneButton task={task} lastOn={lastOn} due={due} />}
+    />
+  );
+}
+
+/** 棒グラフに出す、これまでの間隔の数 */
+const INTERVALS = 3;
+
+/** 直近の間隔と、前回から今日までの日数。値も文字で出すので、棒は読み上げない */
+function IntervalChart({ logs }: { logs: Log[] }) {
+  const { data } = useApp();
+  const past = recentIntervals(logs, INTERVALS);
+  if (!past.length) return null;
+  const bars = [
+    ...past.map((x) => ({ days: x.days, label: formatShort(x.day, data.now), now: false })),
+    { days: daysBetween(logs[0]!.doneOn, data.now), label: '今日', now: true },
+  ];
+  const max = Math.max(...bars.map((b) => b.days));
+  return (
+    <Section card title="やった間隔">
+      <ul class="intervals">
+        {bars.map((b, i) => (
+          <li key={i} class={b.now ? 'now' : ''}>
+            <span class="label">{b.label}</span>
+            {b.now && <span class="sr">、前回から</span>}
+            <i style={{ height: `${(b.days / max) * 72}px` }} />
+            <strong>{b.days}日</strong>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 
@@ -147,36 +204,6 @@ export function TaskDetail({ id }: { id: string }) {
   const thing = data.purchases.find((p) => p.id === t.purchaseId);
   const n = daysBetween(lastOn, data.now);
   const rows: [string, ComponentChildren][] = [];
-  if (r) {
-    rows.push([
-      '次の予定',
-      <>
-        <strong class={r.state === 'ahead' ? '' : 'alert'}>{remainingText(r)}</strong>
-        <br />
-        {formatLong(next.due)}
-        {next.postponed && <span class="hint block">延期中（もとの予定は{formatShort(next.original, data.now)}）</span>}
-      </>,
-    ]);
-  }
-  rows.push([
-    '前回',
-    <>
-      {formatLong(lastOn)}
-      <br />
-      {n ? `前回から${n}日` : '今日'}
-    </>,
-  ]);
-  rows.push(['周期', cycleText(t.cycle)]);
-  rows.push([
-    '平均間隔',
-    average === null ? (
-      '記録が2件になると出ます'
-    ) : (
-      <>
-        <strong>{average}日</strong>（記録{logs.length}件から）
-      </>
-    ),
-  ]);
   if (thing) {
     rows.push([
       '対象',
@@ -226,30 +253,54 @@ export function TaskDetail({ id }: { id: string }) {
     <>
       <main class="page">
         <TopBar title={t.name}>
-          <button class="btn" type="button" onClick={() => go(`task/${id}/edit`)}>
-            編集
-          </button>
+          <EditButton href={`task/${id}/edit`} />
         </TopBar>
-        <KV rows={rows} />
+        <section class="hero task-hero" aria-label="予定">
+          <div>
+            <p>{r ? '次の予定' : n ? '周期なし' : '前回'}</p>
+            <p class={`big ${r && r.state !== 'ahead' ? 'late' : ''}`}>{r ? <Left r={r} /> : n ? `前回から${n}日` : '今日'}</p>
+            <p>{next ? `${formatLong(next.due)}の予定` : formatLong(lastOn)}</p>
+            {next?.postponed && <p>延期中（もとの予定は{formatShort(next.original, data.now)}）</p>}
+          </div>
+          <Icon name={iconFor(t.name, 'task')} size={56} />
+        </section>
+        <Stats
+          rows={[
+            { label: '前回', value: n ? `${n}日前` : '今日' },
+            { label: '周期', value: t.cycle ? cycleText(t.cycle) : 'なし' },
+            {
+              label: '平均間隔',
+              value:
+                average === null ? (
+                  <small>記録が2件になると出ます</small>
+                ) : (
+                  <>
+                    {average}日<span class="sr">（記録{logs.length}件から）</span>
+                  </>
+                ),
+            },
+          ]}
+        />
         {next && (
           <div class={next.postponed ? 'pair' : ''}>
-            <button class="btn wide" type="button" onClick={() => setPostponing(true)}>
+            <button class="btn white wide" type="button" onClick={() => setPostponing(true)}>
               {next.postponed ? '延期の日付を変える' : '今回は延期する'}
             </button>
             {next.postponed && (
-              <button class="btn wide" type="button" onClick={() => run((db) => postpone(db, id, null), '延期をやめました。')}>
+              <button class="btn white wide" type="button" onClick={() => run((db) => postpone(db, id, null), '延期をやめました。')}>
                 延期をやめる
               </button>
             )}
           </div>
         )}
-        <Section title="履歴" count={`${logs.length}件`}>
+        <IntervalChart logs={logs} />
+        <Section card title="履歴" count={`${logs.length}件`}>
           <ul class="rows history">
             {shown.map((l, i) => {
               const before = logs[i + 1];
               return (
                 <li key={l.id}>
-                  <span>
+                  <span class="when">
                     {l.doneOn.replaceAll('-', '/')}
                     <small>{before ? `${daysBetween(before.doneOn, l.doneOn)}日ぶり` : '最初の記録'}</small>
                   </span>
@@ -266,13 +317,20 @@ export function TaskDetail({ id }: { id: string }) {
             </button>
           )}
         </Section>
-        {next && <CalendarButton rowKey={`t-${id}`} text="次の予定をカレンダー用に書き出す" />}
+        {rows.length > 0 && (
+          <div class="card">
+            <KV rows={rows} />
+          </div>
+        )}
+        {next && <CalendarButton rowKey={`t-${id}`} text="次の予定をカレンダー用に書き出す" look="white" />}
       </main>
       <div class="bottom pair">
         <button class="btn" type="button" onClick={() => doneOn(t)}>
+          <Icon name="cal" size={20} />
           別の日付で記録
         </button>
         <button class="btn fill" type="button" disabled={done} onClick={() => doneToday(t)}>
+          <Icon name="check" size={20} />
           {done ? '今日は記録済み' : '今日やった'}
         </button>
       </div>
